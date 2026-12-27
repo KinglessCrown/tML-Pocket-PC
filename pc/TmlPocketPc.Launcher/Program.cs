@@ -73,7 +73,7 @@ if (File.Exists(perfCorePath))
         : $"[TmlPocketPc] Warning: failed to load {perfCorePath}; running managed-only.");
 }
 
-var patchesAssembly = typeof(MobileLauncher.Patches.Runtime.PatchSession).Assembly;
+var patchesAssembly = typeof(MobileLauncher.Patches.PatchSession).Assembly;
 NativeLibrary.SetDllImportResolver(patchesAssembly, (libraryName, _, _) =>
 {
     if (libraryName == "main" && perfCoreHandle != IntPtr.Zero)
@@ -97,4 +97,4 @@ Console.WriteLine($"[TmlPocketPc] Content:    {contentRoot}");
 Console.WriteLine($"[TmlPocketPc] Data Root:  {gameRoot}");
 
 IAndroidBridge bridge = new NullAndroidBridge(gameRoot, cacheRoot);
-return GameBootstrap.Run(bridge, tmlAssembly, contentRoot, passThroughArgs.ToArray());
+return new GameBootstrap(bridge).LaunchManagedGame(tmlAssembly, passThroughArgs.ToArray());
