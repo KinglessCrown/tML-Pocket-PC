@@ -27,7 +27,9 @@ public sealed partial class MainWindow : Window
     private string _toolsTab = "benchmarks"; // benchmarks, patches, console
     private string _settingsCategory = "performance"; // performance, rendering, appearance, controls, storage, about
     private string _settingsSearch = "";
-    private bool _showCustomPerf = false;
+    private bool _perfDetailsExpanded = false;
+    private bool _perfCustomExpanded = false;
+    private bool _effectsCustomExpanded = false;
 
     // Manage filters
     private string _manageFilter = "all"; // all, enabled, disabled
@@ -70,17 +72,19 @@ public sealed partial class MainWindow : Window
     private string _steamGuardDraft = "";
     private string _gogCodeDraft = "";
 
-    // Cached static local bitmaps
+    // Cached local bitmaps
     private readonly Bitmap? _bmpApp;
     private readonly Bitmap? _bmpTerraria;
     private readonly Bitmap? _bmpTml;
     private readonly Bitmap? _bmpForest;
+    private Bitmap? _customWallpaperBitmap;
+    private string _loadedWallpaperPath = "";
 
     public MainWindow()
     {
-        Title = "tML-Pocket-PC v0.7.0";
-        Width = 1120;
-        Height = 720;
+        Title = "tML-Pocket-PC v0.7.1";
+        Width = 1140;
+        Height = 730;
         MinWidth = 900;
         MinHeight = 600;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -109,6 +113,20 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private FontFamily ActiveFontFamily => _cfg.LauncherFont switch
+    {
+        "mono" => new FontFamily("Consolas, Courier New, monospace"),
+        "serif" => new FontFamily("Georgia, Times New Roman, serif"),
+        _ => FontFamily.Default
+    };
+
+    private double ActiveCardRadius => _cfg.CornerStyle switch
+    {
+        "compact" => 8,
+        "rounded" => 20,
+        _ => _p.CardRadius
+    };
+
     private void TryLoadWindowIcon()
     {
         try
@@ -130,6 +148,32 @@ public sealed partial class MainWindow : Window
         {
             return null;
         }
+    }
+
+    private Bitmap? ResolveBackgroundBitmap()
+    {
+        if (_cfg.BackgroundStyle == "forest")
+            return _bmpForest;
+
+        if (_cfg.BackgroundStyle == "custom" && !string.IsNullOrWhiteSpace(_cfg.CustomBackgroundPath) && File.Exists(_cfg.CustomBackgroundPath))
+        {
+            if (!string.Equals(_loadedWallpaperPath, _cfg.CustomBackgroundPath, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    _customWallpaperBitmap?.Dispose();
+                    _customWallpaperBitmap = new Bitmap(_cfg.CustomBackgroundPath);
+                    _loadedWallpaperPath = _cfg.CustomBackgroundPath;
+                }
+                catch
+                {
+                    _customWallpaperBitmap = null;
+                    _loadedWallpaperPath = "";
+                }
+            }
+            return _customWallpaperBitmap;
+        }
+        return null;
     }
 
     private void SyncApplicationThemeVariant()
@@ -192,14 +236,29 @@ public sealed partial class MainWindow : Window
     private void RebuildShell()
     {
         _activeConsoleBox = null;
+        FontFamily = ActiveFontFamily;
+
+        var host = new Grid { Background = _p.Bg };
+
+        // Optional background wallpaper (Forest or Custom Image)
+        var bgBmp = ResolveBackgroundBitmap();
+        if (bgBmp != null)
+        {
+            host.Children.Add(new Image
+            {
+                Source = bgBmp,
+                Stretch = Stretch.UniformToFill,
+                Opacity = Math.Clamp(_cfg.BackgroundOpacity, 5, 70) / 100.0,
+                IsHitTestVisible = false
+            });
+        }
 
         var root = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("84,*"),
-            Background = _p.Bg
+            ColumnDefinitions = new ColumnDefinitions("84,*")
         };
 
-        // 1. Left Floating Icon Rail (matches mobile screenshots)
+        // 1. Left Floating Icon Rail
         var railDock = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 10) };
 
         var topIcons = new StackPanel
@@ -242,7 +301,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(railCard, 0);
         root.Children.Add(railCard);
 
-        // 2. Right Side: Top Bar + Page Body
+        // 2. Right Side: Top Bar + Page Body (with error boundary so a bug never blocks navigation)
         var mainDock = new DockPanel
         {
             Margin = new Thickness(14, 12, 18, 14),
@@ -253,21 +312,39 @@ public sealed partial class MainWindow : Window
         DockPanel.SetDock(topBar, Dock.Top);
         mainDock.Children.Add(topBar);
 
-        var body = _navRoute switch
+        Control body;
+        try
         {
-            "home" => BuildHomePage(),
-            "games" => BuildGamesPage(),
-            "mods" => BuildModsPage(),
-            "manage" => BuildManagePage(),
-            "tools" => BuildToolsPage(),
-            _ => BuildSettingsPage()
-        };
-        mainDock.Children.Add(body);
+            body = _navRoute switch
+            {
+                "home" => BuildHomePage(),
+                "games" => BuildGamesPage(),
+                "mods" => BuildModsPage(),
+                "manage" => BuildManagePage(),
+                "tools" => BuildToolsPage(),
+                _ => BuildSettingsPage()
+            };
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[UI ERR] Failed to render '{_navRoute}': {ex}");
+            body = Card(new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    new TextBlock { Text = $"UI Error rendering '{_navRoute}'", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = Brushes.OrangeRed },
+                    new TextBlock { Text = ex.ToString(), FontFamily = new FontFamily("Consolas, monospace"), FontSize = 12, Foreground = _p.Ink, TextWrapping = TextWrapping.Wrap }
+                }
+            }, pad: 18);
+        }
 
+        mainDock.Children.Add(body);
         Grid.SetColumn(mainDock, 1);
         root.Children.Add(mainDock);
 
-        Content = root;
+        host.Children.Add(root);
+        Content = host;
     }
 
     private Button RailButton(string route, string iconPath, string tooltip)
@@ -407,7 +484,7 @@ public sealed partial class MainWindow : Window
             Background = bg ?? _p.Surface,
             BorderBrush = border ?? _p.Edge,
             BorderThickness = new Thickness(borderThickness),
-            CornerRadius = new CornerRadius(_p.CardRadius),
+            CornerRadius = new CornerRadius(ActiveCardRadius),
             Padding = new Thickness(pad ?? 16),
             Child = child
         };
@@ -549,6 +626,19 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (_cfg.AutoBackupBeforeLaunch)
+        {
+            try
+            {
+                var backupZip = SaveLibraryManager.BackupSavesToZip(_cfg.DataRoot, _activeProfile);
+                AppendLog($"[Launcher] Auto-backup created: {backupZip}");
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"[Launcher] Auto-backup skipped: {ex.Message}");
+            }
+        }
+
         _benchLogger = new BenchmarkLogger(_cfg.DataRoot, _activeProfile);
         _liveBenchSummary = "Session running — awaiting [MobilePerfStats]...";
 
@@ -561,15 +651,75 @@ public sealed partial class MainWindow : Window
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+
+        // Wire ALL desktop-applicable settings from LauncherSettings / PerfCustomConfig / GameRuntime
         psi.Environment["TML_BUILTIN_PATCH_SETTINGS"] = _patchSettings.ToBuiltinEnvJson();
-        psi.Environment["TML_PERF_SUITE"] = _patchSettings.EnableMobilePerf ? "1" : "0";
+        psi.Environment["TML_PERF_SUITE"] = (_cfg.EngineEffectsEnabled && _patchSettings.EnableMobilePerf) ? "1" : "0";
         psi.Environment["TML_PERF_GC_TUNING"] = _perf.GcSustainedLowLatency ? "1" : "0";
+        psi.Environment["TML_PERFORMANCE_PROFILE"] = _cfg.PerfProfile;
+        psi.Environment["TML_CPU_PROFILE"] = _cfg.EffectiveCpu();
+        psi.Environment["TML_PERF_MOD_LOAD"] = _cfg.ModLoadFastPath ? "1" : "0";
+        psi.Environment["TML_FAST_MOD_LOAD"] = _cfg.SkipEagerModJit ? "1" : "0";
+        psi.Environment["TML_GAME_FRAME_RATE_CAP"] = _cfg.GameFrameRateCap.ToString();
+
+        if (_cfg.GameCoresMode == "custom" && !string.IsNullOrWhiteSpace(_cfg.CustomCoresCsv))
+            psi.Environment["TML_GAME_CORES"] = _cfg.CustomCoresCsv;
+        else
+            psi.Environment["TML_GAME_CORES"] = _cfg.GameCoresMode;
+
+        // .NET Heap Limit & Memory Reclamation Mode
+        if (_cfg.ManagedHeapLimitMiB >= 1024)
+        {
+            long bytes = (long)_cfg.ManagedHeapLimitMiB * 1024L * 1024L;
+            psi.Environment["DOTNET_GCHeapHardLimit"] = bytes.ToString("X");
+        }
+        if (_cfg.ManagedMemoryMode == "aggressive")
+            psi.Environment["DOTNET_GCConserveMemory"] = "9";
+        else if (_cfg.ManagedMemoryMode == "balanced")
+            psi.Environment["DOTNET_GCConserveMemory"] = "5";
+
+        // FNA3D & SDL2 Rendering Settings
+        if (!string.IsNullOrWhiteSpace(_cfg.Fna3dDriver) && !_cfg.Fna3dDriver.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            psi.Environment["FNA3D_FORCE_DRIVER"] = _cfg.Fna3dDriver;
+        if (_cfg.WorldUpscaleFilter == "crisp")
+            psi.Environment["FNA3D_BACKBUFFER_SCALE_NEAREST"] = "1";
+        else if (_cfg.WorldUpscaleFilter == "cas")
+            psi.Environment["FNA3D_BACKBUFFER_CAS"] = "1";
+        if (_cfg.EnableHighDpi)
+            psi.Environment["FNA_GRAPHICS_ENABLE_HIGHDPI"] = "1";
+        if (_cfg.EnableLateSwapTear)
+            psi.Environment["FNA3D_ENABLE_LATESWAPTEAR"] = "1";
+        if (_cfg.LowPrecisionShaders)
+            psi.Environment["FNA3D_SHADER_LOW_PRECISION"] = "1";
+        if (_cfg.OpenGlCoreProfile)
+            psi.Environment["FNA3D_OPENGL_FORCE_CORE_PROFILE"] = "1";
+        if (_cfg.RenderDiagnostics)
+        {
+            psi.Environment["TML_RENDER_DIAGNOSTICS"] = "1";
+            psi.Environment["TML_PERF_PHASE_STATS"] = "1";
+        }
+        if (_cfg.KeyboardUseScancodes)
+            psi.Environment["FNA_KEYBOARD_USE_SCANCODES"] = "1";
+        if (_cfg.MaxGamepads > 4)
+            psi.Environment["FNA_GAMEPAD_NUM_GAMEPADS"] = _cfg.MaxGamepads.ToString();
+
         psi.ArgumentList.Add("--tml");
         psi.ArgumentList.Add(_cfg.TmodLoaderPath);
         psi.ArgumentList.Add("--content");
         psi.ArgumentList.Add(_cfg.TerrariaContentPath);
         psi.ArgumentList.Add("--data");
         psi.ArgumentList.Add(_cfg.DataRoot);
+
+        if (_cfg.CustomResolutionEnabled && _cfg.CustomResolutionWidth >= 640 && _cfg.CustomResolutionHeight >= 480)
+        {
+            psi.ArgumentList.Add("-width");
+            psi.ArgumentList.Add(_cfg.CustomResolutionWidth.ToString());
+            psi.ArgumentList.Add("-height");
+            psi.ArgumentList.Add(_cfg.CustomResolutionHeight.ToString());
+        }
+        if (_cfg.LaunchNoSteam) psi.ArgumentList.Add("-nosteam");
+        if (_cfg.LaunchSkipSelect) psi.ArgumentList.Add("-skipselect");
+
         if (!string.IsNullOrWhiteSpace(_cfg.ExtraArgs))
         {
             foreach (var part in _cfg.ExtraArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries))
@@ -577,7 +727,7 @@ public sealed partial class MainWindow : Window
         }
 
         _consoleBuffer.Clear();
-        AppendLog($"[Launcher] Starting {hostExe} (Profile: {_activeProfile})...");
+        AppendLog($"[Launcher] Starting {hostExe} (Profile: {_activeProfile}, Perf: {_cfg.PerfProfile}, FNA3D: {_cfg.Fna3dDriver})...");
         _runningProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _runningProcess.OutputDataReceived += (_, e) =>
         {

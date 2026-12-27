@@ -1,14 +1,21 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using MobileLauncher.Bootstrap.Compatibility;
 using MobileLauncher.Bootstrap.Platform;
 using MobileLauncher.Bootstrap.Runtime;
 using TmlPocketPc.Launcher;
 
+// Keep resolver and patch hooks rooted for the ENTIRE process lifetime because
+// Terraria.MonoLaunch.Main spawns a foreground "Main Thread" and returns immediately!
+DesktopAssemblyResolver? activeResolver = null;
+IDisposable? activePatches = null;
+
 try
 {
-    return RunLauncher(args);
+    return RunLauncher(args, ref activeResolver, ref activePatches);
 }
 catch (Exception ex)
 {
@@ -17,7 +24,7 @@ catch (Exception ex)
     return 1;
 }
 
-static int RunLauncher(string[] args)
+static int RunLauncher(string[] args, ref DesktopAssemblyResolver? activeResolver, ref IDisposable? activePatches)
 {
     string? tmlArg = null;
     string? contentArg = null;
@@ -77,6 +84,9 @@ static int RunLauncher(string[] args)
     if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TML_PERF_SUITE")))
         Environment.SetEnvironmentVariable("TML_PERF_SUITE", "1");
 
+    // 0. Apply Desktop CPU Priority & Core Affinity requested by Settings -> Performance
+    ApplyDesktopCpuSettings();
+
     // 1. Prepend tModLoader native libs so SDL2 / FNA3D / FAudio / steam_api64 resolve cleanly
     var nativeSubDir = OperatingSystem.IsWindows()
         ? Path.Combine(tmlDir, "Libraries", "Native", "Windows")
@@ -118,14 +128,14 @@ static int RunLauncher(string[] args)
         passThroughArgs.Add(gameRoot);
     }
 
-    // 5. Register GameAssemblyResolver BEFORE loading tModLoader or MobileLauncher.Patches
+    // 5. Register process-lifetime OS-aware DesktopAssemblyResolver (NOT disposed on Main return!)
     var monoModDir = Path.Combine(appDir, "monomod");
     if (!Directory.Exists(monoModDir))
         monoModDir = GameAssemblyResolver.BundledCompatibilityDirectory;
     if (Directory.Exists(monoModDir))
         Environment.SetEnvironmentVariable("MONOMOD_PATH", monoModDir);
 
-    using var resolver = new GameAssemblyResolver(tmlDir, Directory.Exists(monoModDir) ? monoModDir : null);
+    activeResolver = new DesktopAssemblyResolver(tmlDir, Directory.Exists(monoModDir) ? monoModDir : null);
 
     AssemblyLoadContext.Default.ResolvingUnmanagedDll += (_, unmanagedDllName) =>
     {
@@ -150,9 +160,9 @@ static int RunLauncher(string[] args)
 
     var gameAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(tmlAssemblyPath));
 
-    // 6. Initialize PC-safe performance patches dynamically AFTER FNA/tModLoader can resolve
+    // 6. Initialize PC-safe performance patches (kept alive until process exit!)
     IAndroidBridge bridge = new NullAndroidBridge(gameRoot, cacheRoot);
-    using var pcPatches = TryInitializePcPatches(appDir, perfCoreHandle, bridge, gameRoot);
+    activePatches = TryInitializePcPatches(appDir, perfCoreHandle, bridge, gameRoot);
 
     var entryPoint = gameAssembly.EntryPoint
         ?? throw new InvalidOperationException("tModLoader.dll has no entry point.");
@@ -170,6 +180,51 @@ static int RunLauncher(string[] args)
         Console.Error.WriteLine("[TmlPocketPc] tModLoader threw an unhandled exception:");
         Console.Error.WriteLine(tie.InnerException.ToString());
         return 1;
+    }
+}
+
+static void ApplyDesktopCpuSettings()
+{
+    try
+    {
+        var proc = Process.GetCurrentProcess();
+        var cpuProfile = Environment.GetEnvironmentVariable("TML_CPU_PROFILE") ?? "balanced";
+        var priority = cpuProfile switch
+        {
+            "power-saving" => ProcessPriorityClass.BelowNormal,
+            "high" => ProcessPriorityClass.AboveNormal,
+            "max" or "ultra" => ProcessPriorityClass.High,
+            _ => ProcessPriorityClass.Normal
+        };
+        try
+        {
+            proc.PriorityClass = priority;
+            Console.WriteLine($"[TmlPocketPc] CPU priority set to {priority} (profile={cpuProfile}).");
+        }
+        catch { }
+
+        var coresEnv = Environment.GetEnvironmentVariable("TML_GAME_CORES");
+        if (!string.IsNullOrWhiteSpace(coresEnv) &&
+            !coresEnv.Equals("profile", StringComparison.OrdinalIgnoreCase) &&
+            !coresEnv.Equals("system", StringComparison.OrdinalIgnoreCase))
+        {
+            long mask = 0;
+            int maxBits = Math.Min(Environment.ProcessorCount, 63);
+            foreach (var tok in coresEnv.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (int.TryParse(tok.Trim(), out int cpu) && cpu >= 0 && cpu < maxBits)
+                    mask |= (1L << cpu);
+            }
+            if (mask != 0 && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
+            {
+                proc.ProcessorAffinity = (IntPtr)mask;
+                Console.WriteLine($"[TmlPocketPc] CPU core affinity mask set: 0x{mask:X} (cores={coresEnv}).");
+            }
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[TmlPocketPc] CPU priority/affinity skipped: {ex.Message}");
     }
 }
 
@@ -216,21 +271,34 @@ static IDisposable? TryInitializePcPatches(string appDir, IntPtr perfCoreHandle,
 
         const BindingFlags staticFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
 
-        TryInvoke(patchesAsm, "MobileLauncher.Patches.Performance.ModLoadFastPathPatch", "Initialize", staticFlags, Array.Empty<object?>(), "ModLoadFastPathPatch");
+        if (!string.Equals(Environment.GetEnvironmentVariable("TML_PERF_MOD_LOAD"), "0", StringComparison.Ordinal))
+            TryInvoke(patchesAsm, "MobileLauncher.Patches.Performance.ModLoadFastPathPatch", "Initialize", staticFlags, Array.Empty<object?>(), "ModLoadFastPathPatch");
 
         var perfConfigPath = Path.Combine(gameRoot, "userdata", "PerfConfig.json");
         bool enableSuite = !string.Equals(Environment.GetEnvironmentVariable("TML_PERF_SUITE"), "0", StringComparison.Ordinal);
         TryInvoke(patchesAsm, "MobileLauncher.Patches.Performance.PerfPatchManager", "Initialize", staticFlags,
             new object?[] { bridge, enableSuite, perfConfigPath }, "PerfPatchManager");
 
-        if (string.Equals(Environment.GetEnvironmentVariable("TML_PERF_GC_TUNING"), "1", StringComparison.Ordinal))
+        if (!string.Equals(Environment.GetEnvironmentVariable("TML_PERF_GC_TUNING"), "0", StringComparison.Ordinal))
         {
             TryInvoke(patchesAsm, "MobileLauncher.Patches.Performance.GcTuningPatch", "Initialize", staticFlags,
                 new object?[] { bridge }, "GcTuningPatch");
         }
 
+        // Frame rate cap patch if user selected 120 or Unlimited
+        var capEnv = Environment.GetEnvironmentVariable("TML_GAME_FRAME_RATE_CAP");
+        if (capEnv is "120" or "0")
+        {
+            TryInvoke(patchesAsm, "MobileLauncher.Patches.FrameRate.Patcher", "AttachBridge", staticFlags,
+                new object?[] { bridge, int.Parse(capEnv) }, "FrameRate.AttachBridge");
+            TryInvoke(patchesAsm, "MobileLauncher.Patches.FrameRate.Patcher", "Initialize", staticFlags,
+                new object?[] { IntPtr.Zero, 0 }, "FrameRate.Initialize");
+        }
+
+        // FrameStatistics + GraphicsDevice.Present telemetry hook (for Benchmarks tab [MobilePerfStats])
         TryInvoke(patchesAsm, "MobileLauncher.Patches.Rendering.FrameStatistics", "Publish", staticFlags, Array.Empty<object?>(), "FrameStatistics.Publish");
         TryInvoke(patchesAsm, "MobileLauncher.Patches.Rendering.FrameStatistics", "InstallPhaseHooks", staticFlags, new object?[] { disposables }, "FrameStatistics.InstallPhaseHooks");
+        TryHookDesktopPresentTelemetry(patchesAsm, disposables);
 
         Console.WriteLine($"[TmlPocketPc] PC performance patches initialized (config={perfConfigPath}).");
     }
@@ -240,6 +308,37 @@ static IDisposable? TryInitializePcPatches(string appDir, IntPtr perfCoreHandle,
     }
 
     return new DisposableBag(disposables);
+}
+
+static void TryHookDesktopPresentTelemetry(Assembly patchesAsm, List<IDisposable> disposables)
+{
+    try
+    {
+        var fsType = patchesAsm.GetType("MobileLauncher.Patches.Rendering.FrameStatistics", throwOnError: false);
+        var afterPresent = fsType?.GetMethod("AfterPresent", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        var fnaAsm = AppDomain.CurrentDomain.GetAssemblies()
+            .FirstOrDefault(a => string.Equals(a.GetName().Name, "FNA", StringComparison.OrdinalIgnoreCase));
+        var gdType = fnaAsm?.GetType("Microsoft.Xna.Framework.Graphics.GraphicsDevice", throwOnError: false);
+        var presentMethod = gdType?.GetMethod("Present", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+
+        if (afterPresent == null || presentMethod == null) return;
+
+        var reportDelegate = afterPresent.CreateDelegate<Action<Action<int>, long>>();
+        Action<int> noopFps = static _ => { };
+        disposables.Add(new RuntimeMethodHook(presentMethod, (_, next) =>
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            var r = next();
+            long elapsed = Stopwatch.GetTimestamp() - t0;
+            reportDelegate(noopFps, elapsed);
+            return r;
+        }));
+        Console.WriteLine("[TmlPocketPc] Desktop Present telemetry hook active ([MobilePerfStats] enabled).");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[TmlPocketPc] Present telemetry hook skipped: {ex.Message}");
+    }
 }
 
 static void TryInvoke(Assembly asm, string typeName, string methodName, BindingFlags flags, object?[] args, string label)

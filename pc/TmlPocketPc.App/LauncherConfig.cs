@@ -4,13 +4,54 @@ namespace TmlPocketPc.App;
 
 public sealed class LauncherConfig
 {
+    // Core Paths
     public string TmodLoaderPath { get; set; } = "";
     public string TerrariaContentPath { get; set; } = "";
     public string DataRoot { get; set; } = DefaultDataRoot();
     public string ExtraArgs { get; set; } = "";
-    public string PerfProfile { get; set; } = "balanced";
-    public string ThemeSkin { get; set; } = "tml";
+
+    // Performance Profile & Custom Dimensions (from PerfCustomConfig.kt)
+    public string PerfProfile { get; set; } = "balanced"; // power-saving, balanced, high, max, ultra, custom
+    public string PerfCustomCpu { get; set; } = "balanced"; // balanced, high, max, ultra
+    public string PerfCustomGc { get; set; } = "balanced"; // power-saving, balanced, high, max, ultra
+    public string PerfCustomThermal { get; set; } = "balanced"; // power-saving, balanced, high, max, ultra
+    public string GameCoresMode { get; set; } = "profile"; // profile, system, custom
+    public string CustomCoresCsv { get; set; } = ""; // e.g. "0,1,2,3"
+    public string ManagedMemoryMode { get; set; } = "balanced"; // default, balanced, aggressive
+    public int ManagedHeapLimitMiB { get; set; } = 0; // 0 = Auto, or 2048..16384
+    public bool ModLoadFastPath { get; set; } = true;
+    public bool SkipEagerModJit { get; set; } = false;
+    public bool EngineEffectsEnabled { get; set; } = true;
+    public string EngineEffectsTier { get; set; } = "high"; // low, mid, high, flagship, ultra, custom
+
+    // Game Rendering (from buildRendering in RustSettingsPacker.kt, desktop FNA3D/SDL2)
+    public int GameFrameRateCap { get; set; } = 0; // 60, 120, 0 (Unlimited)
+    public string Fna3dDriver { get; set; } = "auto"; // auto, D3D11, OpenGL, Vulkan
+    public string WorldUpscaleFilter { get; set; } = "smooth"; // smooth, crisp, cas
+    public bool EnableHighDpi { get; set; } = false;
+    public bool EnableLateSwapTear { get; set; } = false;
+    public bool LowPrecisionShaders { get; set; } = false;
+    public bool OpenGlCoreProfile { get; set; } = false;
+    public bool CustomResolutionEnabled { get; set; } = false;
+    public int CustomResolutionWidth { get; set; } = 1920;
+    public int CustomResolutionHeight { get; set; } = 1080;
+    public bool RenderDiagnostics { get; set; } = false;
+
+    // Appearance (from buildAppearance in RustSettingsPacker.kt)
+    public string ThemeSkin { get; set; } = "tml"; // tml, forest, liquid
     public bool DarkMode { get; set; } = true;
+    public string LauncherFont { get; set; } = "system"; // system, mono, serif
+    public string BackgroundStyle { get; set; } = "solid"; // solid, forest, custom
+    public string CustomBackgroundPath { get; set; } = "";
+    public int BackgroundOpacity { get; set; } = 28; // 5..70
+    public string CornerStyle { get; set; } = "standard"; // compact, standard, rounded
+
+    // Controls & Launch Options (Desktop-adapted)
+    public bool KeyboardUseScancodes { get; set; } = false;
+    public int MaxGamepads { get; set; } = 4; // 4 or 8
+    public bool LaunchNoSteam { get; set; } = false;
+    public bool LaunchSkipSelect { get; set; } = false;
+    public bool AutoBackupBeforeLaunch { get; set; } = false;
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
@@ -46,16 +87,17 @@ public sealed class LauncherConfig
             cfg = new LauncherConfig();
         }
 
-        if (string.IsNullOrWhiteSpace(cfg.DataRoot))
-            cfg.DataRoot = DefaultDataRoot();
-        if (string.IsNullOrWhiteSpace(cfg.ThemeSkin))
-            cfg.ThemeSkin = "tml";
-        if (string.IsNullOrWhiteSpace(cfg.PerfProfile))
-            cfg.PerfProfile = "balanced";
-        if (string.IsNullOrWhiteSpace(cfg.TmodLoaderPath))
-            cfg.TmodLoaderPath = DetectTmodLoader() ?? "";
-        if (string.IsNullOrWhiteSpace(cfg.TerrariaContentPath))
-            cfg.TerrariaContentPath = DetectTerrariaContent() ?? "";
+        if (string.IsNullOrWhiteSpace(cfg.DataRoot)) cfg.DataRoot = DefaultDataRoot();
+        if (string.IsNullOrWhiteSpace(cfg.ThemeSkin)) cfg.ThemeSkin = "tml";
+        if (string.IsNullOrWhiteSpace(cfg.PerfProfile)) cfg.PerfProfile = "balanced";
+        if (cfg.PerfProfile == "power_saving") cfg.PerfProfile = "power-saving";
+        if (string.IsNullOrWhiteSpace(cfg.Fna3dDriver)) cfg.Fna3dDriver = "auto";
+        if (string.IsNullOrWhiteSpace(cfg.WorldUpscaleFilter)) cfg.WorldUpscaleFilter = "smooth";
+        if (string.IsNullOrWhiteSpace(cfg.BackgroundStyle)) cfg.BackgroundStyle = "solid";
+        if (string.IsNullOrWhiteSpace(cfg.LauncherFont)) cfg.LauncherFont = "system";
+        if (string.IsNullOrWhiteSpace(cfg.CornerStyle)) cfg.CornerStyle = "standard";
+        if (string.IsNullOrWhiteSpace(cfg.TmodLoaderPath)) cfg.TmodLoaderPath = DetectTmodLoader() ?? "";
+        if (string.IsNullOrWhiteSpace(cfg.TerrariaContentPath)) cfg.TerrariaContentPath = DetectTerrariaContent() ?? "";
         return cfg;
     }
 
@@ -65,6 +107,15 @@ public sealed class LauncherConfig
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOpts));
     }
+
+    public string EffectiveCpu() => PerfProfile == "custom" ? PerfCustomCpu : PerfProfile switch
+    {
+        "high" or "max" or "ultra" => PerfProfile,
+        _ => "balanced"
+    };
+
+    public string EffectiveGc() => PerfProfile == "custom" ? PerfCustomGc : PerfProfile;
+    public string EffectiveThermal() => PerfProfile == "custom" ? PerfCustomThermal : PerfProfile;
 
     public static string? DetectTmodLoader()
     {
@@ -115,7 +166,7 @@ public sealed class PerfConfigModel
     public bool GcSustainedLowLatency { get; set; } = true;
     public bool OffscreenDustCulling { get; set; } = true;
     public bool OffscreenGoreCulling { get; set; } = true;
-    public int MaxActiveDustBudget { get; set; } = 2500;
+    public int MaxActiveDustBudget { get; set; } = 3500;
     public int LightingUpdateBudget { get; set; } = 1;
     public int RenderTargetCadence { get; set; } = 1;
     public bool TileBatching { get; set; } = true;
@@ -172,18 +223,18 @@ public sealed class PerfConfigModel
         File.WriteAllText(p, JsonSerializer.Serialize(this, JsonOpts));
     }
 
-    public static PerfConfigModel FromProfile(string profileId) => profileId switch
+    public static PerfConfigModel FromEffectsTier(string tier) => tier switch
     {
-        "power_saving" => new PerfConfigModel
+        "low" or "power-saving" => new PerfConfigModel
         {
             MaxActiveDustBudget = 600, LightingUpdateBudget = 2, RenderTargetCadence = 2,
             LowEndCullMargins = true, WeakPcMode = true, LazyTextures = true,
             SpreadWorldUpdate = true, SplitTicks = true, ReplayEntityDraws = true,
             HideOtherPlayersAttacks = true, ThermalAutoStepDown = true, ThermalStepDownMode = "on"
         },
-        "balanced" => new PerfConfigModel
+        "mid" or "balanced" => new PerfConfigModel
         {
-            MaxActiveDustBudget = 2500, LightingUpdateBudget = 1, RenderTargetCadence = 1,
+            MaxActiveDustBudget = 2000, LightingUpdateBudget = 1, RenderTargetCadence = 1,
             LowEndCullMargins = false, WeakPcMode = false, LazyTextures = true,
             SpreadWorldUpdate = true, SplitTicks = false, ThermalAutoStepDown = false, ThermalStepDownMode = "light"
         },
@@ -193,7 +244,7 @@ public sealed class PerfConfigModel
             LowEndCullMargins = false, WeakPcMode = false, LazyTextures = false,
             SpreadWorldUpdate = false, SplitTicks = false, ThermalAutoStepDown = false, ThermalStepDownMode = "off"
         },
-        "max" => new PerfConfigModel
+        "flagship" or "max" => new PerfConfigModel
         {
             MaxActiveDustBudget = 5000, LightingUpdateBudget = 1, RenderTargetCadence = 1,
             LowEndCullMargins = false, WeakPcMode = false, LazyTextures = false,
@@ -210,4 +261,13 @@ public sealed class PerfConfigModel
             SpreadWorldUpdate = false, SplitTicks = false, ThermalAutoStepDown = false, ThermalStepDownMode = "off"
         }
     };
+}
+
+public sealed class SettingsPresetBundle
+{
+    public int Format { get; set; } = 1;
+    public DateTime ExportedUtc { get; set; } = DateTime.UtcNow;
+    public LauncherConfig Launcher { get; set; } = new();
+    public PerfConfigModel PerfConfig { get; set; } = new();
+    public PatchSettingsModel PatchSettings { get; set; } = new();
 }

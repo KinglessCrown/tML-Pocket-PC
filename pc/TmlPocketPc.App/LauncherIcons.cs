@@ -6,37 +6,55 @@ namespace TmlPocketPc.App;
 
 public static class LauncherIcons
 {
-    public const string Home = "M4,6h16M4,12h16M4,18h16";
-    public const string Game = "M7 7h10c3 0 5 10 3 12-1 1-4-3-5-3H9c-1 0-4 4-5 3C2 17 4 7 7 7Z M8 10v5m-2.5-2.5h5M16 11h.01M18 14h.01";
-    public const string Mod = "M3,3h18v7h-18zM3,14h9v7h-9zM16,14h5v7h-5z";
-    public const string Wrench = "M14.5,6.5l3,3l4,-4a6,6 0,0 1,-7.7,7.7l-7.6,7.6a2.5,2.5 0,0 1,-3.5,-3.5l7.6,-7.6A6,6 0,0 1,18.5,2.5z";
-    public const string Sliders = "M4 3v18M12 3v18M20 3v18M1 8h6m2 8h6m2-10h6";
-    public const string Settings = "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9,12a3,3 0,1 0,6,0a3,3 0,1 0,-6,0";
-    public const string Download = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
-    public const string Info = "M3,12a9,9 0,1 0,18,0a9,9 0,1 0,-18,0 M12 11v6m0-10h.01";
-    public const string Search = "M17 17l5 5 M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0";
-    public const string Folder = "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11H3Z";
-    public const string Play = "M8 4 L20 12 L8 20 Z";
-    public const string Stop = "M6 6 H18 V18 H6 Z";
-    public const string Check = "M5 12 L9 16 L19 6";
-    public const string Chart = "M4 18v-4m5 4v-7m5 7V7m5 11V4";
-    public const string User = "M8,8a4,4 0,1 0,8,0a4,4 0,1 0,-8,0 M4 21v-2a8 8 0 0 1 16 0v2";
-    public const string Joystick = "M20 17a8 3.5 0 1 0-16 0a8 3.5 0 1 0 16 0 M12 16l2-7 M17.9 6.2a3.2 3.2 0 1 0-6.4 0a3.2 3.2 0 1 0 6.4 0";
-    public const string ChevronRight = "M9 6 L15 12 L9 18";
-    public const string Plus = "M12 5v14M5 12h14";
-    public const string File = "M6 3h8l4 4v14H6Z M14 3v5h4";
+    // All SVG paths formatted with explicit spaces/commas for Avalonia 11 PathMarkupParser
+    public const string Home = "M 4,6 H 20 M 4,12 H 20 M 4,18 H 20";
+    public const string Game = "M 7,7 H 17 C 20,7 22,17 20,19 C 19,20 16,16 15,16 H 9 C 8,16 5,20 4,19 C 2,17 4,7 7,7 Z M 8,10 V 15 M 5.5,12.5 H 10.5 M 16,11 H 16.05 M 18,14 H 18.05";
+    public const string Mod = "M 3,3 H 21 V 10 H 3 Z M 3,14 H 12 V 21 H 3 Z M 16,14 H 21 V 21 H 16 Z";
+    public const string Wrench = "M 14.5,6.5 L 17.5,9.5 L 21.5,5.5 A 6,6 0 0 1 13.8,13.2 L 6.2,20.8 A 2.5,2.5 0 0 1 2.7,17.3 L 10.3,9.7 A 6,6 0 0 1 18.5,2.5 Z";
+    public const string Sliders = "M 4,3 V 21 M 12,3 V 21 M 20,3 V 21 M 1,8 H 7 M 9,16 H 15 M 17,6 H 23";
+    public const string Settings = "M 12,8 A 4,4 0 1 0 12,16 A 4,4 0 1 0 12,8 Z M 12,2 V 4.5 M 12,19.5 V 22 M 2,12 H 4.5 M 19.5,12 H 22 M 4.9,4.9 L 6.7,6.7 M 17.3,17.3 L 19.1,19.1 M 19.1,4.9 L 17.3,6.7 M 6.7,17.3 L 4.9,19.1";
+    public const string Download = "M 12,3 V 15 M 7,10 L 12,15 L 17,10 M 4,16 V 21 H 20 V 16";
+    public const string Info = "M 12,3 A 9,9 0 1 0 12,21 A 9,9 0 1 0 12,3 Z M 12,11 V 17 M 12,7.5 V 8";
+    public const string Search = "M 17,17 L 22,22 M 10,2 A 8,8 0 1 0 10,18 A 8,8 0 1 0 10,2 Z";
+    public const string Folder = "M 3,6 A 2,2 0 0 1 5,4 H 10 L 12,7 H 19 A 2,2 0 0 1 21,9 V 20 H 3 Z";
+    public const string Play = "M 8,4 L 20,12 L 8,20 Z";
+    public const string Stop = "M 6,6 H 18 V 18 H 6 Z";
+    public const string Check = "M 5,12 L 9,16 L 19,6";
+    public const string Chart = "M 4,18 V 14 M 9,18 V 11 M 14,18 V 7 M 19,18 V 4";
+    public const string User = "M 12,4 A 4,4 0 1 0 12,12 A 4,4 0 1 0 12,4 Z M 4,21 V 19 A 8,8 0 0 1 20,19 V 21";
+    public const string Joystick = "M 4,17 A 8,3.5 0 1 0 20,17 A 8,3.5 0 1 0 4,17 Z M 12,16 L 14,9 M 14.5,3 A 3,3 0 1 0 14.5,9 A 3,3 0 1 0 14.5,3 Z";
+    public const string ChevronRight = "M 9,6 L 15,12 L 9,18";
+    public const string Plus = "M 12,5 V 19 M 5,12 H 19";
+    public const string File = "M 6,3 H 14 L 18,7 V 21 H 6 Z M 14,3 V 8 H 18";
 
     public static Control StrokeIcon(string pathData, IBrush stroke, double size = 20, double strokeWidth = 1.7)
     {
         var canvas = new Canvas { Width = 24, Height = 24 };
-        canvas.Children.Add(new Avalonia.Controls.Shapes.Path
+        try
         {
-            Data = Geometry.Parse(pathData),
-            Stroke = stroke,
-            StrokeThickness = strokeWidth,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round
-        });
+            canvas.Children.Add(new Avalonia.Controls.Shapes.Path
+            {
+                Data = Geometry.Parse(pathData),
+                Stroke = stroke,
+                StrokeThickness = strokeWidth,
+                StrokeLineCap = PenLineCap.Round,
+                StrokeJoin = PenLineJoin.Round
+            });
+        }
+        catch
+        {
+            // Never allow an icon parse failure to crash a page render
+            canvas.Children.Add(new Avalonia.Controls.Shapes.Ellipse
+            {
+                Width = 14,
+                Height = 14,
+                Stroke = stroke,
+                StrokeThickness = strokeWidth,
+                [Canvas.LeftProperty] = 5,
+                [Canvas.TopProperty] = 5
+            });
+        }
+
         return new Viewbox
         {
             Width = size,

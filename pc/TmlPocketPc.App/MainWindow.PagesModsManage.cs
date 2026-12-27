@@ -489,9 +489,55 @@ public sealed partial class MainWindow
 
         var dock = new DockPanel { LastChildFill = true };
 
+        var rows = new StackPanel { Spacing = 10 };
+        void PopulateManageRows()
+        {
+            rows.Children.Clear();
+            var filtered = _mods.Where(m =>
+                (_manageFilter == "all" || (_manageFilter == "enabled" && m.Enabled) || (_manageFilter == "disabled" && !m.Enabled)) &&
+                (string.IsNullOrWhiteSpace(_manageSearch) || m.Name.Contains(_manageSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+            );
+            var list = (_manageSortDesc
+                ? filtered.OrderByDescending(m => m.Name, StringComparer.OrdinalIgnoreCase)
+                : filtered.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+
+            if (list.Count == 0)
+            {
+                rows.Children.Add(Card(new StackPanel
+                {
+                    Spacing = 10,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock { Text = _mods.Count == 0 ? "No .tmod files installed in this profile yet." : "No installed mods match your filter.", Foreground = _p.Muted },
+                        PillButton("Browse Steam Workshop", LauncherIcons.Download, true, () => Navigate("mods", "mods"))
+                    }
+                }, pad: 24));
+                return;
+            }
+
+            for (int i = 0; i < list.Count; i += 2)
+            {
+                var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+                var left = BuildInstalledModCard(list[i]);
+                left.Margin = new Thickness(0, 0, 6, 0);
+                Grid.SetColumn(left, 0);
+                rowGrid.Children.Add(left);
+
+                if (i + 1 < list.Count)
+                {
+                    var right = BuildInstalledModCard(list[i + 1]);
+                    right.Margin = new Thickness(6, 0, 0, 0);
+                    Grid.SetColumn(right, 1);
+                    rowGrid.Children.Add(right);
+                }
+                rows.Children.Add(rowGrid);
+            }
+        }
+
         // Top Filter Toolbar Card (matches screenshot 62445.jpg)
         var filterSearch = StyledTextBox(_manageSearch, "Search installed mods...", width: 220);
-        filterSearch.TextChanged += (_, _) => { _manageSearch = filterSearch.Text ?? ""; RebuildShell(); };
+        filterSearch.TextChanged += (_, _) => { _manageSearch = filterSearch.Text ?? ""; PopulateManageRows(); };
 
         var row1 = new WrapPanel { Orientation = Orientation.Horizontal };
         void AddFilterChip(Control c) { c.Margin = new Thickness(0, 0, 8, 8); row1.Children.Add(c); }
@@ -520,50 +566,7 @@ public sealed partial class MainWindow
         DockPanel.SetDock(toolbarCard, Dock.Top);
         dock.Children.Add(toolbarCard);
 
-        // Filtered mod list in 2-column grid with ToggleSwitch + Config gear
-        var filtered = _mods.Where(m =>
-            (_manageFilter == "all" || (_manageFilter == "enabled" && m.Enabled) || (_manageFilter == "disabled" && !m.Enabled)) &&
-            (string.IsNullOrWhiteSpace(_manageSearch) || m.Name.Contains(_manageSearch.Trim(), StringComparison.OrdinalIgnoreCase))
-        );
-        var list = (_manageSortDesc
-            ? filtered.OrderByDescending(m => m.Name, StringComparer.OrdinalIgnoreCase)
-            : filtered.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)).ToList();
-
-        var rows = new StackPanel { Spacing = 10 };
-        if (list.Count == 0)
-        {
-            rows.Children.Add(Card(new StackPanel
-            {
-                Spacing = 10,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Children =
-                {
-                    new TextBlock { Text = _mods.Count == 0 ? "No .tmod files installed in this profile yet." : "No installed mods match your filter.", Foreground = _p.Muted },
-                    PillButton("Browse Steam Workshop", LauncherIcons.Download, true, () => Navigate("mods", "mods"))
-                }
-            }, pad: 24));
-        }
-        else
-        {
-            for (int i = 0; i < list.Count; i += 2)
-            {
-                var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
-                var left = BuildInstalledModCard(list[i]);
-                left.Margin = new Thickness(0, 0, 6, 0);
-                Grid.SetColumn(left, 0);
-                rowGrid.Children.Add(left);
-
-                if (i + 1 < list.Count)
-                {
-                    var right = BuildInstalledModCard(list[i + 1]);
-                    right.Margin = new Thickness(6, 0, 0, 0);
-                    Grid.SetColumn(right, 1);
-                    rowGrid.Children.Add(right);
-                }
-                rows.Children.Add(rowGrid);
-            }
-        }
-
+        PopulateManageRows();
         dock.Children.Add(new ScrollViewer { Content = rows });
         return dock;
     }

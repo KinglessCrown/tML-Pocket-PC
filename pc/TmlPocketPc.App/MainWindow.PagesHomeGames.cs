@@ -332,7 +332,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = "tML-Pocket-PC Releases & tModLoader Updates", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = "Installed launcher: v0.7.0 (Mobile-to-PC UI + Native Rust perf-core + Stores Daemon)", FontSize = 13, Foreground = _p.Muted },
+                    new TextBlock { Text = "Installed launcher: v0.7.1 (Mobile-to-PC UI + Native Rust perf-core + Stores Daemon)", FontSize = 13, Foreground = _p.Muted },
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
