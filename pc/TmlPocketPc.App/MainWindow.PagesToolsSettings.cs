@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace TmlPocketPc.App;
 
@@ -414,7 +415,7 @@ public sealed partial class MainWindow
                 catch { }
             }
 
-            foreach (var field in (activeCfg["fields"]?.AsArray() ?? []).OfType<System.Text.Json.Nodes.JsonObject>())
+            foreach (var field in (activeCfg["fields"]?.AsArray() ?? new System.Text.Json.Nodes.JsonArray()).OfType<System.Text.Json.Nodes.JsonObject>())
             {
                 var key = field["key"]?.GetValue<string>();
                 if (!string.IsNullOrWhiteSpace(key))

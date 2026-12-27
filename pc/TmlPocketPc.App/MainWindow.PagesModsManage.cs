@@ -288,7 +288,7 @@ public sealed partial class MainWindow
                                 Children =
                                 {
                                     new TextBlock { Text = author, FontSize = 13, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                                    isCreator ? BadgePill("Author", accent: true) : new TextBlock { Text = "", Width = 0 },
+                                    isCreator ? BadgePill("Author", accent: true) : new Border { Width = 0 },
                                     new TextBlock { Text = time, FontSize = 11, Foreground = _p.Muted, VerticalAlignment = VerticalAlignment.Center }
                                 }
                             },
@@ -566,10 +566,10 @@ public sealed partial class MainWindow
             }
 
             var list = new List<WorkshopCardData>();
-            foreach (var node in resp["data"]?["items"]?.AsArray() ?? [])
+            foreach (var node in resp["data"]?["items"]?.AsArray() ?? new JsonArray())
             {
                 if (node is not JsonObject obj) continue;
-                var tags = obj["features"]?.AsArray()?.Select(x => x?.GetValue<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Take(3) ?? [];
+                var tags = obj["features"]?.AsArray()?.Select(x => x?.GetValue<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Take(3) ?? Array.Empty<string>();
                 list.Add(new WorkshopCardData
                 {
                     Id = obj["id"]?.GetValue<string>() ?? "",
@@ -846,10 +846,10 @@ public sealed partial class MainWindow
 
             _workshopTotal = resp["data"]?["total"]?.GetValue<uint>() ?? 0;
             var list = new List<WorkshopCardData>();
-            foreach (var node in resp["data"]?["items"]?.AsArray() ?? [])
+            foreach (var node in resp["data"]?["items"]?.AsArray() ?? new JsonArray())
             {
                 if (node is not JsonObject obj) continue;
-                var tags = obj["features"]?.AsArray()?.Select(x => x?.GetValue<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Take(3) ?? [];
+                var tags = obj["features"]?.AsArray()?.Select(x => x?.GetValue<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Take(3) ?? Array.Empty<string>();
                 list.Add(new WorkshopCardData
                 {
                     Id = obj["id"]?.GetValue<string>() ?? "",
@@ -1591,7 +1591,7 @@ public sealed partial class MainWindow
             }
 
             List<CloudItemData> Parse(JsonArray? arr) =>
-                (arr ?? []).OfType<JsonObject>().Select(o => new CloudItemData
+                (arr ?? new JsonArray()).OfType<JsonObject>().Select(o => new CloudItemData
                 {
                     AppId = o["appId"]?.GetValue<uint>() ?? 1281930u,
                     AppName = o["appName"]?.GetValue<string>() ?? "tModLoader",

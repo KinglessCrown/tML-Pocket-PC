@@ -1,15 +1,12 @@
 using System.Reflection;
 using MobileLauncher.Bootstrap.Compatibility;
-using Mono.Cecil;
-using Mono.Cecil.Cil;
-using MonoMod.Cil;
-using MonoMod.RuntimeDetour;
 
 namespace TmlPocketPc.Launcher;
 
 /// <summary>
 /// Allows tModLoader 1.4.4 to launch standalone on Windows/Linux without the Steam client running,
 /// using the exact same runtime adapter strategy as mobile tML-Pocket-Launcher's ImportedGameCompatibility.
+/// Uses RuntimeMethodHook from MobileLauncher.Bootstrap so TmlPocketPc.Launcher needs no direct MonoMod/Cecil ref.
 /// </summary>
 internal static class StandaloneSteamBypass
 {
@@ -98,7 +95,7 @@ internal static class StandaloneSteamBypass
             return string.Empty;
         }, hooks);
 
-        // 6. Guard Steamworks.NET native probes so no mod can trigger SteamAPI.Init() / IsSteamRunning()
+        // 6. Guard Steamworks.NET native probes via RuntimeMethodHook so no mod can trigger SteamAPI.Init()
         InstallSteamworksGuards(hooks);
     }
 
@@ -161,26 +158,12 @@ internal static class StandaloneSteamBypass
             if (method == null || method.ReturnType == typeof(void)) continue;
             try
             {
-                hooks.Add(new ILHook(method, il =>
-                {
-                    var cursor = new ILCursor(il);
-                    if (method.ReturnType == typeof(bool))
-                    {
-                        cursor.Emit(OpCodes.Ldc_I4_0);
-                        cursor.Emit(OpCodes.Ret);
-                        return;
-                    }
-                    if (method.ReturnType.IsValueType)
-                    {
-                        var local = new VariableDefinition(il.Import(method.ReturnType));
-                        il.Body.Variables.Add(local);
-                        il.Body.InitLocals = true;
-                        cursor.Emit(OpCodes.Ldloca, local);
-                        cursor.Emit(OpCodes.Initobj, il.Import(method.ReturnType));
-                        cursor.Emit(OpCodes.Ldloc, local);
-                        cursor.Emit(OpCodes.Ret);
-                    }
-                }));
+                var retType = method.ReturnType;
+                object? defaultVal = retType == typeof(bool)
+                    ? false
+                    : (retType.IsValueType ? Activator.CreateInstance(retType) : null);
+
+                hooks.Add(new RuntimeMethodHook(method, (_, _) => defaultVal));
                 guarded++;
             }
             catch { }
