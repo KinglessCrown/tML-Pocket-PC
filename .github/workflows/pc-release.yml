@@ -79,7 +79,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.6.1" }
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.7.0" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress

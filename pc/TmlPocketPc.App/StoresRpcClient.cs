@@ -64,7 +64,15 @@ public sealed class StoresRpcClient : IAsyncDisposable
         }
     }
 
-    public async Task<JsonObject> CallAsync(string method, JsonObject? parameters = null, CancellationToken ct = default)
+    public Task<JsonObject> CallAsync(string method, JsonObject? parameters = null, CancellationToken ct = default) =>
+        CallStreamingAsync(method, parameters, transferId: null, onProgress: null, ct);
+
+    public async Task<JsonObject> CallStreamingAsync(
+        string method,
+        JsonObject? parameters,
+        string? transferId,
+        Action<string, int>? onProgress,
+        CancellationToken ct = default)
     {
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await socket.ConnectAsync(new UnixDomainSocketEndPoint(_socketPath), ct);
@@ -79,10 +87,29 @@ public sealed class StoresRpcClient : IAsyncDisposable
             ["method"] = method,
             ["params"] = parameters?.DeepClone() ?? new JsonObject()
         };
+        if (!string.IsNullOrWhiteSpace(transferId))
+            req["transferId"] = transferId;
+
         await writer.WriteLineAsync(req.ToJsonString().AsMemory(), ct);
 
-        var line = await reader.ReadLineAsync(ct) ?? "{}";
-        return JsonNode.Parse(line)?.AsObject() ?? new JsonObject();
+        while (true)
+        {
+            var line = await reader.ReadLineAsync(ct);
+            if (line == null)
+                return new JsonObject { ["ok"] = false, ["error"] = "Stores daemon closed connection." };
+
+            var obj = JsonNode.Parse(line)?.AsObject();
+            if (obj == null) continue;
+
+            if (obj["event"]?.GetValue<string>() == "progress")
+            {
+                var msg = obj["message"]?.GetValue<string>() ?? "";
+                var pct = obj["progress"]?.GetValue<int>() ?? -1;
+                onProgress?.Invoke(msg, pct);
+                continue;
+            }
+            return obj;
+        }
     }
 
     public async ValueTask DisposeAsync()

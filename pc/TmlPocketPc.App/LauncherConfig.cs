@@ -8,8 +8,9 @@ public sealed class LauncherConfig
     public string TerrariaContentPath { get; set; } = "";
     public string DataRoot { get; set; } = DefaultDataRoot();
     public string ExtraArgs { get; set; } = "";
-    public string PerfPreset { get; set; } = "flagship";
-    public string ThemeSkin { get; set; } = "forest";
+    public string PerfProfile { get; set; } = "balanced";
+    public string ThemeSkin { get; set; } = "tml";
+    public bool DarkMode { get; set; } = true;
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
@@ -48,7 +49,9 @@ public sealed class LauncherConfig
         if (string.IsNullOrWhiteSpace(cfg.DataRoot))
             cfg.DataRoot = DefaultDataRoot();
         if (string.IsNullOrWhiteSpace(cfg.ThemeSkin))
-            cfg.ThemeSkin = "forest";
+            cfg.ThemeSkin = "tml";
+        if (string.IsNullOrWhiteSpace(cfg.PerfProfile))
+            cfg.PerfProfile = "balanced";
         if (string.IsNullOrWhiteSpace(cfg.TmodLoaderPath))
             cfg.TmodLoaderPath = DetectTmodLoader() ?? "";
         if (string.IsNullOrWhiteSpace(cfg.TerrariaContentPath))
@@ -70,10 +73,12 @@ public sealed class LauncherConfig
                 @"C:\Program Files (x86)\Steam\steamapps\common\tModLoader",
                 @"D:\SteamLibrary\steamapps\common\tModLoader",
                 @"E:\SteamLibrary\steamapps\common\tModLoader",
+                Path.Combine(DefaultDataRoot(), "tModLoader"),
               ]
             : [
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share", "Steam", "steamapps", "common", "tModLoader"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".steam", "steam", "steamapps", "common", "tModLoader"),
+                Path.Combine(DefaultDataRoot(), "tModLoader"),
               ];
         foreach (var d in dirs)
         {
@@ -105,15 +110,12 @@ public sealed class LauncherConfig
     }
 }
 
-/// <summary>
-/// Full 34-property mirror of MobileLauncher.Patches.Performance.PerfConfig persisted at userdata/PerfConfig.json.
-/// </summary>
 public sealed class PerfConfigModel
 {
     public bool GcSustainedLowLatency { get; set; } = true;
     public bool OffscreenDustCulling { get; set; } = true;
     public bool OffscreenGoreCulling { get; set; } = true;
-    public int MaxActiveDustBudget { get; set; } = 6000;
+    public int MaxActiveDustBudget { get; set; } = 2500;
     public int LightingUpdateBudget { get; set; } = 1;
     public int RenderTargetCadence { get; set; } = 1;
     public bool TileBatching { get; set; } = true;
@@ -169,4 +171,43 @@ public sealed class PerfConfigModel
         Directory.CreateDirectory(Path.GetDirectoryName(p)!);
         File.WriteAllText(p, JsonSerializer.Serialize(this, JsonOpts));
     }
+
+    public static PerfConfigModel FromProfile(string profileId) => profileId switch
+    {
+        "power_saving" => new PerfConfigModel
+        {
+            MaxActiveDustBudget = 600, LightingUpdateBudget = 2, RenderTargetCadence = 2,
+            LowEndCullMargins = true, WeakPcMode = true, LazyTextures = true,
+            SpreadWorldUpdate = true, SplitTicks = true, ReplayEntityDraws = true,
+            HideOtherPlayersAttacks = true, ThermalAutoStepDown = true, ThermalStepDownMode = "on"
+        },
+        "balanced" => new PerfConfigModel
+        {
+            MaxActiveDustBudget = 2500, LightingUpdateBudget = 1, RenderTargetCadence = 1,
+            LowEndCullMargins = false, WeakPcMode = false, LazyTextures = true,
+            SpreadWorldUpdate = true, SplitTicks = false, ThermalAutoStepDown = false, ThermalStepDownMode = "light"
+        },
+        "high" => new PerfConfigModel
+        {
+            MaxActiveDustBudget = 3500, LightingUpdateBudget = 1, RenderTargetCadence = 1,
+            LowEndCullMargins = false, WeakPcMode = false, LazyTextures = false,
+            SpreadWorldUpdate = false, SplitTicks = false, ThermalAutoStepDown = false, ThermalStepDownMode = "off"
+        },
+        "max" => new PerfConfigModel
+        {
+            MaxActiveDustBudget = 5000, LightingUpdateBudget = 1, RenderTargetCadence = 1,
+            LowEndCullMargins = false, WeakPcMode = false, LazyTextures = false,
+            SpreadWorldUpdate = false, SplitTicks = false, ThermalAutoStepDown = false, ThermalStepDownMode = "off"
+        },
+        _ => new PerfConfigModel // "ultra"
+        {
+            MaxActiveDustBudget = 6000, LightingUpdateBudget = 1, RenderTargetCadence = 1,
+            GcSustainedLowLatency = true, BigLittleParallelTuning = true, SimdLightBlur = true,
+            TileBatching = true, SpriteBatchFastPath = true, HotLoopPooling = true,
+            AssetLookupCache = true, ModPackFixes = true, PreframeSections = true,
+            BlurLightInBackground = true, BackgroundXnbPreload = true,
+            LowEndCullMargins = false, WeakPcMode = false, LazyTextures = false,
+            SpreadWorldUpdate = false, SplitTicks = false, ThermalAutoStepDown = false, ThermalStepDownMode = "off"
+        }
+    };
 }

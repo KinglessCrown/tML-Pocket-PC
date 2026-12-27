@@ -1,100 +1,271 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
-using MobileLauncher.Bootstrap;
 using MobileLauncher.Bootstrap.Platform;
 using MobileLauncher.Bootstrap.Runtime;
 using TmlPocketPc.Launcher;
 
-string? tmlArg = null;
-string? contentArg = null;
-string? dataArg = null;
-var passThroughArgs = new List<string>();
-
-for (int i = 0; i < args.Length; i++)
+try
 {
-    switch (args[i])
+    return RunLauncher(args);
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine("[TmlPocketPc] Fatal launch error:");
+    Console.Error.WriteLine(ex.ToString());
+    return 1;
+}
+
+static int RunLauncher(string[] args)
+{
+    string? tmlArg = null;
+    string? contentArg = null;
+    string? dataArg = null;
+    var passThroughArgs = new List<string>();
+
+    for (int i = 0; i < args.Length; i++)
     {
-        case "--tml" when i + 1 < args.Length:
-            tmlArg = args[++i];
-            break;
-        case "--content" when i + 1 < args.Length:
-            contentArg = args[++i];
-            break;
-        case "--data" when i + 1 < args.Length:
-            dataArg = args[++i];
-            break;
-        case "--help":
-        case "-h":
-            Console.WriteLine("tML-Pocket-PC — Windows/Linux Port of tML-Pocket-Launcher");
-            Console.WriteLine("Usage: TmlPocketPc [--tml <path-to-tModLoader.dll>] [--content <path-to-Terraria/Content>] [--data <save-root>] [-- <tml args>]");
-            return 0;
-        default:
-            passThroughArgs.Add(args[i]);
-            break;
+        switch (args[i])
+        {
+            case "--tml" when i + 1 < args.Length:
+                tmlArg = args[++i];
+                break;
+            case "--content" when i + 1 < args.Length:
+                contentArg = args[++i];
+                break;
+            case "--data" when i + 1 < args.Length:
+                dataArg = args[++i];
+                break;
+            case "--help":
+            case "-h":
+                Console.WriteLine("tML-Pocket-PC — Windows/Linux Port of tML-Pocket-Launcher");
+                Console.WriteLine("Usage: TmlPocketPc [--tml <path-to-tModLoader.dll>] [--content <path-to-Terraria/Content>] [--data <save-root>] [-- <tml args>]");
+                return 0;
+            default:
+                passThroughArgs.Add(args[i]);
+                break;
+        }
+    }
+
+    var tmlAssemblyPath = PlatformPaths.FindTmodLoaderAssembly(tmlArg ?? Environment.GetEnvironmentVariable("TML_TMODLOADER_ASSEMBLY"));
+    if (tmlAssemblyPath is null)
+    {
+        Console.Error.WriteLine("[TmlPocketPc] Could not find tModLoader.dll. Pass --tml <path-to-tModLoader.dll> or install tModLoader via Steam.");
+        return 1;
+    }
+
+    var contentRoot = PlatformPaths.FindTerrariaContent(contentArg ?? Environment.GetEnvironmentVariable("TML_ANDROID_CONTENT"));
+    if (contentRoot is null)
+    {
+        Console.Error.WriteLine("[TmlPocketPc] Could not find Terraria Content/Images. Pass --content <path-to-Terraria/Content>.");
+        return 1;
+    }
+
+    var tmlDir = Path.GetDirectoryName(Path.GetFullPath(tmlAssemblyPath))!;
+    var gameRoot = Path.GetFullPath(dataArg ?? Environment.GetEnvironmentVariable("TML_ANDROID_GAME_ROOT") ?? PlatformPaths.DefaultDataRoot());
+    var cacheRoot = Path.Combine(gameRoot, "cache");
+    Directory.CreateDirectory(gameRoot);
+    Directory.CreateDirectory(cacheRoot);
+
+    Environment.SetEnvironmentVariable("TML_ANDROID_GAME_ROOT", gameRoot);
+    Environment.SetEnvironmentVariable("TML_ANDROID_FILES", gameRoot);
+    Environment.SetEnvironmentVariable("TML_ANDROID_CACHE", cacheRoot);
+    Environment.SetEnvironmentVariable("TML_TMODLOADER_ASSEMBLY", tmlAssemblyPath);
+    Environment.SetEnvironmentVariable("TML_ANDROID_CONTENT", contentRoot);
+    Environment.SetEnvironmentVariable("TML_PC_PORT", "1");
+    if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TML_PERF_SUITE")))
+        Environment.SetEnvironmentVariable("TML_PERF_SUITE", "1");
+
+    // 1. Prepend tModLoader native libs so SDL2 / FNA3D / FAudio / steam_api64 resolve cleanly
+    var nativeSubDir = OperatingSystem.IsWindows()
+        ? Path.Combine(tmlDir, "Libraries", "Native", "Windows")
+        : OperatingSystem.IsMacOS()
+            ? Path.Combine(tmlDir, "Libraries", "Native", "OSX")
+            : Path.Combine(tmlDir, "Libraries", "Native", "Linux");
+    if (Directory.Exists(nativeSubDir))
+    {
+        var pathVar = OperatingSystem.IsWindows() ? "PATH" : "LD_LIBRARY_PATH";
+        var existing = Environment.GetEnvironmentVariable(pathVar) ?? "";
+        var sep = Path.PathSeparator;
+        Environment.SetEnvironmentVariable(pathVar, string.IsNullOrEmpty(existing) ? nativeSubDir : nativeSubDir + sep + existing);
+    }
+
+    // 2. Load native Rust perf-core BEFORE initializing patches
+    var appDir = AppContext.BaseDirectory;
+    var perfCorePath = Path.Combine(appDir, PlatformPaths.NativePerfCoreName);
+    IntPtr perfCoreHandle = IntPtr.Zero;
+    if (File.Exists(perfCorePath))
+    {
+        NativeLibrary.TryLoad(perfCorePath, out perfCoreHandle);
+        Console.WriteLine(perfCoreHandle != IntPtr.Zero
+            ? $"[TmlPocketPc] Loaded native Rust perf-core: {perfCorePath}"
+            : $"[TmlPocketPc] Warning: failed to load {perfCorePath}; running managed-only.");
+    }
+    else
+    {
+        Console.WriteLine($"[TmlPocketPc] Note: {PlatformPaths.NativePerfCoreName} not found next to host; running managed-only.");
+    }
+
+    // 3. Desktop tModLoader requires CurrentDirectory to be the tModLoader folder
+    Directory.SetCurrentDirectory(tmlDir);
+
+    // 4. Pass -savedirectory <gameRoot> so each profile uses isolated Mods/Worlds/Players/ModConfigs
+    bool hasSaveDirArg = passThroughArgs.Any(a => a.Equals("-savedirectory", StringComparison.OrdinalIgnoreCase));
+    if (!hasSaveDirArg)
+    {
+        passThroughArgs.Add("-savedirectory");
+        passThroughArgs.Add(gameRoot);
+    }
+
+    // 5. Register GameAssemblyResolver BEFORE loading tModLoader or MobileLauncher.Patches
+    var monoModDir = Path.Combine(appDir, "monomod");
+    if (!Directory.Exists(monoModDir))
+        monoModDir = GameAssemblyResolver.BundledCompatibilityDirectory;
+    if (Directory.Exists(monoModDir))
+        Environment.SetEnvironmentVariable("MONOMOD_PATH", monoModDir);
+
+    using var resolver = new GameAssemblyResolver(tmlDir, Directory.Exists(monoModDir) ? monoModDir : null);
+
+    AssemblyLoadContext.Default.ResolvingUnmanagedDll += (_, unmanagedDllName) =>
+    {
+        if (unmanagedDllName == "main" && perfCoreHandle != IntPtr.Zero)
+            return perfCoreHandle;
+
+        if (Directory.Exists(nativeSubDir))
+        {
+            foreach (var candidate in EnumerateNativeCandidates(nativeSubDir, unmanagedDllName))
+            {
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var h))
+                    return h;
+            }
+        }
+        return IntPtr.Zero;
+    };
+
+    Console.WriteLine($"[TmlPocketPc] tModLoader: {tmlAssemblyPath}");
+    Console.WriteLine($"[TmlPocketPc] Content:    {contentRoot}");
+    Console.WriteLine($"[TmlPocketPc] Data Root:  {gameRoot}");
+    Console.WriteLine($"[TmlPocketPc] Work Dir:   {tmlDir}");
+
+    var gameAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(tmlAssemblyPath));
+
+    // 6. Initialize PC-safe performance patches dynamically AFTER FNA/tModLoader can resolve
+    IAndroidBridge bridge = new NullAndroidBridge(gameRoot, cacheRoot);
+    using var pcPatches = TryInitializePcPatches(appDir, perfCoreHandle, bridge, gameRoot);
+
+    var entryPoint = gameAssembly.EntryPoint
+        ?? throw new InvalidOperationException("tModLoader.dll has no entry point.");
+
+    Console.WriteLine("[TmlPocketPc] Launching tModLoader entry point...");
+    try
+    {
+        object? result = entryPoint.GetParameters().Length == 0
+            ? entryPoint.Invoke(null, null)
+            : entryPoint.Invoke(null, new object?[] { passThroughArgs.ToArray() });
+        return result is int exitCode ? exitCode : 0;
+    }
+    catch (TargetInvocationException tie) when (tie.InnerException is not null)
+    {
+        Console.Error.WriteLine("[TmlPocketPc] tModLoader threw an unhandled exception:");
+        Console.Error.WriteLine(tie.InnerException.ToString());
+        return 1;
     }
 }
 
-var tmlAssembly = PlatformPaths.FindTmodLoaderAssembly(tmlArg ?? Environment.GetEnvironmentVariable("TML_TMODLOADER_ASSEMBLY"));
-if (tmlAssembly is null)
+static IEnumerable<string> EnumerateNativeCandidates(string dir, string name)
 {
-    Console.Error.WriteLine("[TmlPocketPc] Could not find tModLoader.dll. Pass --tml <path-to-tModLoader.dll> or install tModLoader via Steam.");
-    return 1;
-}
-
-var contentRoot = PlatformPaths.FindTerrariaContent(contentArg ?? Environment.GetEnvironmentVariable("TML_ANDROID_CONTENT"));
-if (contentRoot is null)
-{
-    Console.Error.WriteLine("[TmlPocketPc] Could not find Terraria Content/Images. Pass --content <path-to-Terraria/Content>.");
-    return 1;
-}
-
-var gameRoot = Path.GetFullPath(dataArg ?? Environment.GetEnvironmentVariable("TML_ANDROID_GAME_ROOT") ?? PlatformPaths.DefaultDataRoot());
-var cacheRoot = Path.Combine(gameRoot, "cache");
-Directory.CreateDirectory(gameRoot);
-Directory.CreateDirectory(cacheRoot);
-
-Environment.SetEnvironmentVariable("TML_ANDROID_GAME_ROOT", gameRoot);
-Environment.SetEnvironmentVariable("TML_ANDROID_FILES", gameRoot);
-Environment.SetEnvironmentVariable("TML_ANDROID_CACHE", cacheRoot);
-Environment.SetEnvironmentVariable("TML_TMODLOADER_ASSEMBLY", tmlAssembly);
-Environment.SetEnvironmentVariable("TML_ANDROID_CONTENT", contentRoot);
-Environment.SetEnvironmentVariable("TML_PC_PORT", "1");
-
-// Map Android's DllImport("main") in MobileLauncher.Patches to desktop tml_perf_core.dll / libtml_perf_core.so
-var appDir = AppContext.BaseDirectory;
-var perfCorePath = Path.Combine(appDir, PlatformPaths.NativePerfCoreName);
-IntPtr perfCoreHandle = IntPtr.Zero;
-if (File.Exists(perfCorePath))
-{
-    NativeLibrary.TryLoad(perfCorePath, out perfCoreHandle);
-    Console.WriteLine(perfCoreHandle != IntPtr.Zero
-        ? $"[TmlPocketPc] Loaded native Rust perf-core: {perfCorePath}"
-        : $"[TmlPocketPc] Warning: failed to load {perfCorePath}; running managed-only.");
-}
-
-var patchesAssembly = typeof(MobileLauncher.Patches.PatchSession).Assembly;
-NativeLibrary.SetDllImportResolver(patchesAssembly, (libraryName, _, _) =>
-{
-    if (libraryName == "main" && perfCoreHandle != IntPtr.Zero)
-        return perfCoreHandle;
-    return IntPtr.Zero;
-});
-
-var compatibilityRoot = GameAssemblyResolver.BundledCompatibilityDirectory;
-if (Directory.Exists(compatibilityRoot))
-{
-    Environment.SetEnvironmentVariable("MONOMOD_PATH", compatibilityRoot);
-    AssemblyLoadContext.Default.Resolving += (_, name) =>
+    yield return Path.Combine(dir, name);
+    if (OperatingSystem.IsWindows())
     {
-        var path = Path.Combine(compatibilityRoot, name.Name + ".dll");
-        return File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
-    };
+        if (!name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            yield return Path.Combine(dir, name + ".dll");
+    }
+    else if (OperatingSystem.IsLinux())
+    {
+        if (!name.EndsWith(".so", StringComparison.OrdinalIgnoreCase))
+            yield return Path.Combine(dir, name + ".so");
+        if (!name.StartsWith("lib", StringComparison.Ordinal))
+            yield return Path.Combine(dir, "lib" + name + ".so");
+    }
 }
 
-Console.WriteLine($"[TmlPocketPc] tModLoader: {tmlAssembly}");
-Console.WriteLine($"[TmlPocketPc] Content:    {contentRoot}");
-Console.WriteLine($"[TmlPocketPc] Data Root:  {gameRoot}");
+[MethodImpl(MethodImplOptions.NoInlining)]
+static IDisposable? TryInitializePcPatches(string appDir, IntPtr perfCoreHandle, IAndroidBridge bridge, string gameRoot)
+{
+    var disposables = new List<IDisposable>();
+    try
+    {
+        var absPath = Path.Combine(appDir, "Pocket.Patches.Abstractions.dll");
+        if (File.Exists(absPath))
+            AssemblyLoadContext.Default.LoadFromAssemblyPath(absPath);
 
-IAndroidBridge bridge = new NullAndroidBridge(gameRoot, cacheRoot);
-return new GameBootstrap(bridge).LaunchManagedGame(tmlAssembly, passThroughArgs.ToArray());
+        var patchesPath = Path.Combine(appDir, "MobileLauncher.Patches.dll");
+        if (!File.Exists(patchesPath))
+        {
+            Console.WriteLine("[TmlPocketPc] MobileLauncher.Patches.dll not found; launching stock tModLoader.");
+            return null;
+        }
+
+        var patchesAsm = AssemblyLoadContext.Default.LoadFromAssemblyPath(patchesPath);
+        if (perfCoreHandle != IntPtr.Zero)
+        {
+            NativeLibrary.SetDllImportResolver(patchesAsm, (libraryName, _, _) =>
+                libraryName == "main" ? perfCoreHandle : IntPtr.Zero);
+        }
+
+        const BindingFlags staticFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+
+        TryInvoke(patchesAsm, "MobileLauncher.Patches.Performance.ModLoadFastPathPatch", "Initialize", staticFlags, Array.Empty<object?>(), "ModLoadFastPathPatch");
+
+        var perfConfigPath = Path.Combine(gameRoot, "userdata", "PerfConfig.json");
+        bool enableSuite = !string.Equals(Environment.GetEnvironmentVariable("TML_PERF_SUITE"), "0", StringComparison.Ordinal);
+        TryInvoke(patchesAsm, "MobileLauncher.Patches.Performance.PerfPatchManager", "Initialize", staticFlags,
+            new object?[] { bridge, enableSuite, perfConfigPath }, "PerfPatchManager");
+
+        if (string.Equals(Environment.GetEnvironmentVariable("TML_PERF_GC_TUNING"), "1", StringComparison.Ordinal))
+        {
+            TryInvoke(patchesAsm, "MobileLauncher.Patches.Performance.GcTuningPatch", "Initialize", staticFlags,
+                new object?[] { bridge }, "GcTuningPatch");
+        }
+
+        TryInvoke(patchesAsm, "MobileLauncher.Patches.Rendering.FrameStatistics", "Publish", staticFlags, Array.Empty<object?>(), "FrameStatistics.Publish");
+        TryInvoke(patchesAsm, "MobileLauncher.Patches.Rendering.FrameStatistics", "InstallPhaseHooks", staticFlags, new object?[] { disposables }, "FrameStatistics.InstallPhaseHooks");
+
+        Console.WriteLine($"[TmlPocketPc] PC performance patches initialized (config={perfConfigPath}).");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[TmlPocketPc] Warning: PC patch initialization partially skipped: {ex.Message}");
+    }
+
+    return new DisposableBag(disposables);
+}
+
+static void TryInvoke(Assembly asm, string typeName, string methodName, BindingFlags flags, object?[] args, string label)
+{
+    try
+    {
+        var type = asm.GetType(typeName, throwOnError: false);
+        if (type == null) return;
+        var methods = type.GetMethods(flags).Where(m => m.Name == methodName && m.GetParameters().Length == args.Length).ToList();
+        if (methods.Count == 0) return;
+        methods[0].Invoke(null, args);
+    }
+    catch (Exception ex)
+    {
+        var inner = ex is TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex;
+        Console.WriteLine($"[TmlPocketPc] {label} skipped: {inner.Message}");
+    }
+}
+
+sealed class DisposableBag(List<IDisposable> items) : IDisposable
+{
+    public void Dispose()
+    {
+        for (int i = items.Count - 1; i >= 0; i--)
+        {
+            try { items[i].Dispose(); } catch { }
+        }
+    }
+}
