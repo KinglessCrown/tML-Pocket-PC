@@ -53,7 +53,7 @@ public sealed class LauncherConfig
     // Controls & Launch Options (Desktop-adapted)
     public bool KeyboardUseScancodes { get; set; } = false;
     public int MaxGamepads { get; set; } = 4; // 4 or 8
-    public bool LaunchNoSteam { get; set; } = false;
+    public bool LaunchNoSteam { get; set; } = true;
     public bool LaunchSkipSelect { get; set; } = false;
     public bool AutoBackupBeforeLaunch { get; set; } = false;
 

@@ -128,28 +128,24 @@ static int RunLauncher(string[] args, ref DesktopAssemblyResolver? activeResolve
         passThroughArgs.Add(gameRoot);
     }
 
-    // 4b. Handle Steamworks cleanly when launching outside the Steam client:
-    //     - If Steam is running, set SteamAppId/SteamGameId=1281930 so SteamAPI.Init() connects.
-    //     - If Steam is NOT running, automatically pass -nosteam so tModLoader boots offline instead of crashing.
-    bool hasNoSteam = passThroughArgs.Any(a => a.Equals("-nosteam", StringComparison.OrdinalIgnoreCase));
-    if (!hasNoSteam)
+    // 4b. Decide Steam vs. Standalone No-Steam mode:
+    //     By default, if Steam is not running OR TML_USE_STEAM_CLIENT != 1 (or -nosteam is passed),
+    //     we install StandaloneSteamBypass (same runtime patch strategy as mobile tML-Pocket-Launcher)
+    //     so you NEVER have to open Steam to play!
+    bool explicitNoSteam = passThroughArgs.Any(a => a.Equals("-nosteam", StringComparison.OrdinalIgnoreCase));
+    bool wantSteamClient = string.Equals(Environment.GetEnvironmentVariable("TML_USE_STEAM_CLIENT"), "1", StringComparison.Ordinal) && !explicitNoSteam;
+    bool useStandaloneBypass = !wantSteamClient || !IsSteamClientRunning();
+
+    if (!useStandaloneBypass)
     {
-        bool steamRunning = IsSteamClientRunning();
-        if (steamRunning)
-        {
-            Environment.SetEnvironmentVariable("SteamAppId", "1281930");
-            Environment.SetEnvironmentVariable("SteamGameId", "1281930");
-            Console.WriteLine("[TmlPocketPc] Steam client detected; configured SteamAppId=1281930.");
-        }
-        else
-        {
-            passThroughArgs.Add("-nosteam");
-            Console.WriteLine("[TmlPocketPc] Steam client is not running; launching in offline mode (-nosteam). Start Steam for online/Workshop features.");
-        }
+        Environment.SetEnvironmentVariable("SteamAppId", "1281930");
+        Environment.SetEnvironmentVariable("SteamGameId", "1281930");
+        Console.WriteLine("[TmlPocketPc] Steam Client mode active (SteamAppId=1281930).");
     }
     else
     {
-        Console.WriteLine("[TmlPocketPc] Launching in offline mode (-nosteam).");
+        if (!explicitNoSteam) passThroughArgs.Add("-nosteam");
+        Console.WriteLine("[TmlPocketPc] Standalone mode active — no Steam client required.");
     }
 
     // 5. Register process-lifetime OS-aware DesktopAssemblyResolver (NOT disposed on Main return!)
@@ -168,9 +164,9 @@ static int RunLauncher(string[] args, ref DesktopAssemblyResolver? activeResolve
 
     var gameAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(tmlAssemblyPath));
 
-    // 6. Initialize PC-safe performance patches (kept alive until process exit!)
+    // 6. Initialize PC-safe performance patches & optional StandaloneSteamBypass (kept alive until process exit!)
     IAndroidBridge bridge = new NullAndroidBridge(gameRoot, cacheRoot);
-    activePatches = TryInitializePcPatches(appDir, perfCoreHandle, bridge, gameRoot);
+    activePatches = TryInitializePcPatches(appDir, perfCoreHandle, bridge, gameRoot, gameAssembly, contentRoot, useStandaloneBypass);
 
     var entryPoint = gameAssembly.EntryPoint
         ?? throw new InvalidOperationException("tModLoader.dll has no entry point.");
@@ -269,9 +265,20 @@ static IEnumerable<string> EnumerateNativeCandidates(string dir, string name)
 }
 
 [MethodImpl(MethodImplOptions.NoInlining)]
-static IDisposable? TryInitializePcPatches(string appDir, IntPtr perfCoreHandle, IAndroidBridge bridge, string gameRoot)
+static IDisposable? TryInitializePcPatches(string appDir, IntPtr perfCoreHandle, IAndroidBridge bridge, string gameRoot, Assembly gameAssembly, string contentRoot, bool useStandaloneBypass)
 {
     var disposables = new List<IDisposable>();
+    if (useStandaloneBypass)
+    {
+        try
+        {
+            StandaloneSteamBypass.Install(gameAssembly, contentRoot, disposables);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TmlPocketPc.NoSteam] Warning: standalone bypass partially skipped: {ex.Message}");
+        }
+    }
     try
     {
         var absPath = Path.Combine(appDir, "Pocket.Patches.Abstractions.dll");

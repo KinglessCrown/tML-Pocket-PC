@@ -17,6 +17,8 @@ public sealed partial class MainWindow
     private Control BuildToolsPage()
     {
         if (_toolsTab == "patches") return BuildPatchesConfigsTab();
+        if (_toolsTab == "downloads") return BuildDownloadsActivityTab();
+        if (_toolsTab == "files") return BuildFileBrowserTab();
         if (_toolsTab == "console") return BuildConsoleTab();
         return BuildBenchmarksTab();
     }
@@ -80,36 +82,354 @@ public sealed partial class MainWindow
         return new ScrollViewer { Content = stack };
     }
 
+    // ------------------------------------------------------------------
+    // VISUAL TYPED MODCONFIG EDITOR (Port of ModConfigEditorUi.kt + TmodConfigInspector) + Raw JSON Mode
+    // ------------------------------------------------------------------
     private Control BuildPatchesConfigsTab()
     {
         var dock = new DockPanel { LastChildFill = true };
 
-        var patchStack = new StackPanel { Spacing = 8 };
-        patchStack.Children.Add(new TextBlock { Text = "Built-in Patch Settings (TML_BUILTIN_PATCH_SETTINGS)", FontSize = 16, FontWeight = FontWeight.Bold, Foreground = _p.Ink });
-        patchStack.Children.Add(SettingToggleRow("mobile-base: Log platform and paths at startup", "Logs bootstrap environment and paths on launch.", _patchSettings.LogPlatform, v => { _patchSettings.LogPlatform = v; _patchSettings.Save(_cfg.DataRoot); }));
-        patchStack.Children.Add(SettingToggleRow("mobile-perf: Enable Performance Optimization Suite", "Applies userdata/PerfConfig.json optimizations and Rust perf-core hooks.", _patchSettings.EnableMobilePerf, v => { _patchSettings.EnableMobilePerf = v; _patchSettings.Save(_cfg.DataRoot); }));
-        patchStack.Children.Add(SettingToggleRow("mobile-hosting: Lightweight Hosting (experimental)", "Uses lightweight integrated hosting when hosting rooms.", _patchSettings.EnableLightweightHosting, v => { _patchSettings.EnableLightweightHosting = v; _patchSettings.Save(_cfg.DataRoot); }));
-
-        var sampleLabel = new TextBlock { Text = $"Frame stats sample interval: {_patchSettings.FrameStatsSampleMs} ms", FontSize = 12, Foreground = _p.Muted };
-        var sampleSlider = new Slider { Minimum = 250, Maximum = 2000, TickFrequency = 250, IsSnapToTickEnabled = true, Value = Math.Clamp(_patchSettings.FrameStatsSampleMs, 250, 2000) };
-        sampleSlider.PropertyChanged += (_, e) =>
+        // Top selector bar: Pick any installed .tmod for Visual Typed Inspection, or toggle Raw JSON
+        var modCombo = new ComboBox
         {
-            if (e.Property == Slider.ValueProperty)
+            ItemsSource = _mods.Select(m => m.DisplayName).ToList(),
+            SelectedIndex = Math.Max(0, _mods.FindIndex(m => m.FilePath.Equals(_inspectedModPath, StringComparison.OrdinalIgnoreCase))),
+            Width = 260,
+            Background = _p.SurfaceAlt,
+            Foreground = _p.Ink,
+            BorderBrush = _p.Edge
+        };
+        modCombo.SelectionChanged += (_, _) =>
+        {
+            if (modCombo.SelectedIndex >= 0 && modCombo.SelectedIndex < _mods.Count)
             {
-                _patchSettings.FrameStatsSampleMs = (int)sampleSlider.Value;
-                sampleLabel.Text = $"Frame stats sample interval: {_patchSettings.FrameStatsSampleMs} ms";
-                _patchSettings.Save(_cfg.DataRoot);
+                var chosen = _mods[modCombo.SelectedIndex];
+                if (!chosen.FilePath.Equals(_inspectedModPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _inspectedModPath = chosen.FilePath;
+                    _ = InspectModConfigSchemaAsync(chosen.FilePath);
+                }
             }
         };
-        patchStack.Children.Add(sampleLabel);
-        patchStack.Children.Add(sampleSlider);
 
-        var topCard = Card(patchStack, pad: 14);
-        topCard.Margin = new Thickness(0, 0, 0, 12);
+        var topBar = new WrapPanel { Orientation = Orientation.Horizontal };
+        topBar.Children.Add(MarginWrap(modCombo));
+        topBar.Children.Add(MarginWrap(PillButton(_inspectedLoading ? "Inspecting..." : "Inspect ModConfig", LauncherIcons.Sliders, !_modConfigRawMode, () =>
+        {
+            _modConfigRawMode = false;
+            if (string.IsNullOrEmpty(_inspectedModPath) && _mods.Count > 0)
+                _inspectedModPath = _mods[0].FilePath;
+            if (!string.IsNullOrEmpty(_inspectedModPath))
+                _ = InspectModConfigSchemaAsync(_inspectedModPath);
+            else
+                RebuildShell();
+        })));
+        topBar.Children.Add(MarginWrap(PillButton("Raw JSON Editor", LauncherIcons.File, _modConfigRawMode, () =>
+        {
+            _modConfigRawMode = true;
+            RebuildShell();
+        })));
+        topBar.Children.Add(MarginWrap(PillButton("Open ModConfigs Folder", LauncherIcons.Folder, false, () => OpenFolder(Path.Combine(_cfg.DataRoot, "ModConfigs")))));
+        topBar.Children.Add(MarginWrap(new TextBlock { Text = _modConfigStatus, FontSize = 12, Foreground = _p.Accent, VerticalAlignment = VerticalAlignment.Center }));
+
+        var topCard = Card(topBar, pad: 12);
+        topCard.Margin = new Thickness(0, 0, 0, 10);
         DockPanel.SetDock(topCard, Dock.Top);
         dock.Children.Add(topCard);
 
-        // ModConfig JSON Editor
+        if (_modConfigRawMode)
+        {
+            dock.Children.Add(BuildRawModConfigEditor());
+            return dock;
+        }
+
+        // Visual Typed ModConfig Schema Renderer
+        var visualStack = new StackPanel { Spacing = 12 };
+
+        if (_inspectedLoading)
+        {
+            visualStack.Children.Add(Card(new TextBlock { Text = "Inspecting .tmod assembly metadata & HJSON localization via TmodConfigInspector...", Foreground = _p.Muted }, pad: 18));
+        }
+        else if (_inspectedSchema?["configs"] is System.Text.Json.Nodes.JsonArray configs && configs.Count > 0)
+        {
+            if (_inspectedConfigIndex >= configs.Count) _inspectedConfigIndex = 0;
+
+            // Config class selector chips if mod has multiple ModConfig classes
+            if (configs.Count > 1)
+            {
+                var clsWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+                for (int i = 0; i < configs.Count; i++)
+                {
+                    int idx = i;
+                    var dn = configs[i]?["displayName"]?.GetValue<string>() ?? configs[i]?["className"]?.GetValue<string>() ?? $"Config {i + 1}";
+                    var chip = FilterChip(dn, idx == _inspectedConfigIndex, () => { _inspectedConfigIndex = idx; RebuildShell(); });
+                    chip.Margin = new Thickness(0, 0, 8, 6);
+                    clsWrap.Children.Add(chip);
+                }
+                visualStack.Children.Add(Card(clsWrap, pad: 12));
+            }
+
+            if (configs[_inspectedConfigIndex] is System.Text.Json.Nodes.JsonObject activeCfg)
+            {
+                var fileName = activeCfg["fileName"]?.GetValue<string>() ?? "config.json";
+                var displayName = activeCfg["displayName"]?.GetValue<string>() ?? fileName;
+                var scope = activeCfg["scope"]?.GetValue<string>() ?? "ClientSide";
+                var fields = activeCfg["fields"]?.AsArray();
+
+                var cfgCardStack = new StackPanel { Spacing = 8 };
+                var cfgHdr = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                cfgHdr.Children.Add(new StackPanel
+                {
+                    Spacing = 2,
+                    Children =
+                    {
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 8,
+                            Children =
+                            {
+                                new TextBlock { Text = displayName, FontSize = 17, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                                BadgePill(scope)
+                            }
+                        },
+                        new TextBlock { Text = $"File: ModConfigs/{fileName}", FontSize = 11, Foreground = _p.Muted }
+                    }
+                });
+
+                var hdrBtns = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        PillButton("Reset Defaults", null, false, () =>
+                        {
+                            if (fields == null) return;
+                            foreach (var f in fields.OfType<System.Text.Json.Nodes.JsonObject>())
+                                f["value"] = f["defaultValue"]?.DeepClone();
+                            SaveVisualModConfig(activeCfg);
+                            RebuildShell();
+                        }),
+                        PillButton("Save Config", LauncherIcons.Check, true, () =>
+                        {
+                            SaveVisualModConfig(activeCfg);
+                            RebuildShell();
+                        })
+                    }
+                };
+                Grid.SetColumn(hdrBtns, 1);
+                cfgHdr.Children.Add(hdrBtns);
+                cfgCardStack.Children.Add(cfgHdr);
+                cfgCardStack.Children.Add(DividerLine());
+
+                if (fields == null || fields.Count == 0)
+                {
+                    cfgCardStack.Children.Add(new TextBlock { Text = "No editable fields found in this ModConfig class.", Foreground = _p.Muted });
+                }
+                else
+                {
+                    foreach (var field in fields.OfType<System.Text.Json.Nodes.JsonObject>())
+                    {
+                        var header = field["header"]?.GetValue<string>() ?? "";
+                        if (!string.IsNullOrWhiteSpace(header))
+                            cfgCardStack.Children.Add(new TextBlock { Text = header, FontSize = 14, FontWeight = FontWeight.Bold, Foreground = _p.Accent, Margin = new Thickness(0, 8, 0, 2) });
+
+                        var fLabel = field["label"]?.GetValue<string>() ?? field["key"]?.GetValue<string>() ?? "";
+                        var fTip = field["tooltip"]?.GetValue<string>() ?? "";
+                        var fKind = field["kind"]?.GetValue<string>() ?? "string";
+                        var fCap = field;
+
+                        if (fKind == "bool")
+                        {
+                            bool cur = fCap["value"]?.GetValue<bool>() == true;
+                            cfgCardStack.Children.Add(SettingToggleRow(fLabel, fTip, cur, v =>
+                            {
+                                fCap["value"] = System.Text.Json.Nodes.JsonValue.Create(v);
+                            }));
+                        }
+                        else if (fKind == "enum" && fCap["enumValues"] is System.Text.Json.Nodes.JsonArray enumVals && enumVals.Count > 0)
+                        {
+                            var vals = enumVals.Select(x => x?.GetValue<string>() ?? "").ToList();
+                            var curVal = fCap["value"]?.GetValue<string>() ?? vals[0];
+                            var cb = new ComboBox
+                            {
+                                ItemsSource = vals,
+                                SelectedItem = vals.Contains(curVal) ? curVal : vals[0],
+                                Width = 200,
+                                Background = _p.SurfaceAlt,
+                                Foreground = _p.Ink,
+                                BorderBrush = _p.Edge
+                            };
+                            cb.SelectionChanged += (_, _) =>
+                            {
+                                if (cb.SelectedItem is string s)
+                                    fCap["value"] = System.Text.Json.Nodes.JsonValue.Create(s);
+                            };
+                            cfgCardStack.Children.Add(LabeledControlRow(fLabel, fTip, cb));
+                        }
+                        else if ((fKind == "int" || fKind == "float") && fCap["min"] != null && fCap["max"] != null)
+                        {
+                            double min = fCap["min"]!.GetValue<double>();
+                            double max = fCap["max"]!.GetValue<double>();
+                            double cur = 0;
+                            try { cur = fCap["value"]?.GetValue<double>() ?? min; } catch { }
+                            var valText = new TextBlock { Text = fKind == "int" ? $"{(long)Math.Round(cur)}" : $"{cur:F2}", FontSize = 12, Foreground = _p.Accent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                            var sl = new Slider { Minimum = min, Maximum = Math.Max(min + 0.01, max), Value = Math.Clamp(cur, min, Math.Max(min + 0.01, max)), Width = 210 };
+                            sl.PropertyChanged += (_, e) =>
+                            {
+                                if (e.Property == Slider.ValueProperty)
+                                {
+                                    if (fKind == "int")
+                                    {
+                                        long iv = (long)Math.Round(sl.Value);
+                                        fCap["value"] = System.Text.Json.Nodes.JsonValue.Create(iv);
+                                        valText.Text = iv.ToString();
+                                    }
+                                    else
+                                    {
+                                        double dv = Math.Round(sl.Value, 3);
+                                        fCap["value"] = System.Text.Json.Nodes.JsonValue.Create(dv);
+                                        valText.Text = $"{dv:F2}";
+                                    }
+                                }
+                            };
+                            cfgCardStack.Children.Add(LabeledControlRow(fLabel, fTip, new StackPanel { Orientation = Orientation.Horizontal, Children = { sl, valText } }));
+                        }
+                        else
+                        {
+                            var curStr = fCap["value"] is System.Text.Json.Nodes.JsonValue jv ? jv.ToString() : (fCap["value"]?.ToJsonString() ?? "");
+                            var tb = StyledTextBox(curStr, fKind, width: 220);
+                            tb.TextChanged += (_, _) =>
+                            {
+                                var t = tb.Text ?? "";
+                                if (fKind == "int" && long.TryParse(t, out long li)) fCap["value"] = System.Text.Json.Nodes.JsonValue.Create(li);
+                                else if (fKind == "float" && double.TryParse(t, out double dv)) fCap["value"] = System.Text.Json.Nodes.JsonValue.Create(dv);
+                                else if (fKind == "string") fCap["value"] = System.Text.Json.Nodes.JsonValue.Create(t);
+                                else
+                                {
+                                    try { fCap["value"] = System.Text.Json.Nodes.JsonNode.Parse(t); } catch { }
+                                }
+                            };
+                            cfgCardStack.Children.Add(LabeledControlRow(fLabel, fTip, tb));
+                        }
+                    }
+                }
+                visualStack.Children.Add(Card(cfgCardStack, pad: 16));
+            }
+        }
+        else
+        {
+            visualStack.Children.Add(Card(new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = "Visual ModConfig Inspector", FontSize = 16, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                    new TextBlock { Text = "Pick any installed .tmod above and click 'Inspect ModConfig' (or click the gear icon on a mod in Manage) to edit its typed sliders, toggles, and dropdowns before launching.", FontSize = 13, Foreground = _p.Muted, TextWrapping = TextWrapping.Wrap }
+                }
+            }, pad: 18));
+        }
+
+        dock.Children.Add(new ScrollViewer { Content = visualStack });
+        return dock;
+    }
+
+    private Grid LabeledControlRow(string label, string detail, Control rightControl)
+    {
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 3) };
+        var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeight.Medium, Foreground = _p.Ink, TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrWhiteSpace(detail))
+            textStack.Children.Add(new TextBlock { Text = detail, FontSize = 11, Foreground = _p.Muted, TextWrapping = TextWrapping.Wrap });
+        row.Children.Add(textStack);
+        rightControl.VerticalAlignment = VerticalAlignment.Center;
+        rightControl.Margin = new Thickness(12, 0, 0, 0);
+        Grid.SetColumn(rightControl, 1);
+        row.Children.Add(rightControl);
+        return row;
+    }
+
+    private async Task InspectModConfigSchemaAsync(string tmodPath)
+    {
+        if (_inspectedLoading) return;
+        _inspectedLoading = true;
+        _inspectedConfigIndex = 0;
+        _modConfigStatus = $"Inspecting {Path.GetFileName(tmodPath)}...";
+        Dispatcher.UIThread.Post(RebuildShell);
+
+        try
+        {
+            var client = await EnsureStoresAsync();
+            if (client == null)
+            {
+                _modConfigStatus = "MobileLauncher.Stores daemon not found; switched to Raw JSON mode.";
+                _modConfigRawMode = true;
+                return;
+            }
+            var resp = await client.CallAsync("mods.configSchema", new System.Text.Json.Nodes.JsonObject
+            {
+                ["tmodPath"] = tmodPath,
+                ["modConfigsDir"] = Path.Combine(_cfg.DataRoot, "ModConfigs"),
+                ["language"] = "en-US"
+            });
+            if (resp["ok"]?.GetValue<bool>() != true)
+            {
+                _modConfigStatus = resp["error"]?.GetValue<string>() ?? "Inspection failed.";
+                _inspectedSchema = null;
+                return;
+            }
+            _inspectedSchema = resp["data"]?.AsObject();
+            int count = _inspectedSchema?["configs"]?.AsArray()?.Count ?? 0;
+            _modConfigStatus = count > 0
+                ? $"Loaded {count} ModConfig schema(s) from {Path.GetFileName(tmodPath)}."
+                : $"{Path.GetFileName(tmodPath)} has no ModConfig classes.";
+        }
+        catch (Exception ex) { _modConfigStatus = $"Inspect error: {ex.Message}"; }
+        finally
+        {
+            _inspectedLoading = false;
+            Dispatcher.UIThread.Post(RebuildShell);
+        }
+    }
+
+    private void SaveVisualModConfig(System.Text.Json.Nodes.JsonObject activeCfg)
+    {
+        try
+        {
+            var fileName = activeCfg["fileName"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(fileName)) return;
+            var dir = Path.Combine(_cfg.DataRoot, "ModConfigs");
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, fileName);
+
+            var obj = new System.Text.Json.Nodes.JsonObject();
+            if (File.Exists(path))
+            {
+                try
+                {
+                    if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)) is System.Text.Json.Nodes.JsonObject existing)
+                        obj = existing;
+                }
+                catch { }
+            }
+
+            foreach (var field in (activeCfg["fields"]?.AsArray() ?? []).OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                var key = field["key"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(key))
+                    obj[key] = field["value"]?.DeepClone();
+            }
+
+            File.WriteAllText(path, obj.ToJsonString(PresetJsonOpts));
+            _modConfigStatus = $"Saved ModConfigs/{fileName}!";
+            _downloads.LogActivity("ModConfig", $"Saved {fileName}");
+        }
+        catch (Exception ex) { _modConfigStatus = $"Save failed: {ex.Message}"; }
+    }
+
+    private Control BuildRawModConfigEditor()
+    {
         var cfgDir = Path.Combine(_cfg.DataRoot, "ModConfigs");
         Directory.CreateDirectory(cfgDir);
         var files = Directory.GetFiles(cfgDir, "*.json").Select(Path.GetFileName).Where(n => n != null).Select(n => n!).OrderBy(n => n).ToList();
@@ -171,7 +491,6 @@ public sealed partial class MainWindow
                     }
                     catch (Exception ex) { cfgStatus.Text = $"Invalid JSON: {ex.Message}"; }
                 }),
-                PillButton("Open Folder", LauncherIcons.Folder, false, () => OpenFolder(cfgDir)),
                 cfgStatus
             }
         };
@@ -181,39 +500,264 @@ public sealed partial class MainWindow
         editorDock.Children.Add(cfgHeader);
         editorDock.Children.Add(editor);
 
-        dock.Children.Add(Card(editorDock, pad: 14));
+        return Card(editorDock, pad: 14);
+    }
+
+    // ------------------------------------------------------------------
+    // TOOLS -> DOWNLOAD TASKS & SESSION ACTIVITY (Port of ui_store.rs build_downloads + ui_settings.rs build_activity)
+    // ------------------------------------------------------------------
+    private Control BuildDownloadsActivityTab()
+    {
+        var tasks = _downloads.SnapshotTasks();
+        var acts = _downloads.SnapshotActivity();
+
+        var dlStack = new StackPanel { Spacing = 8 };
+        var dlHdr = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        dlHdr.Children.Add(new TextBlock { Text = $"Download Tasks ({tasks.Count})", FontSize = 16, FontWeight = FontWeight.Bold, Foreground = _p.Ink });
+        var hdrBtns = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                PillButton("Refresh", null, false, RebuildShell),
+                PillButton("Clear Finished", null, false, () => { _downloads.ClearCompleted(); RebuildShell(); })
+            }
+        };
+        Grid.SetColumn(hdrBtns, 1);
+        dlHdr.Children.Add(hdrBtns);
+        dlStack.Children.Add(dlHdr);
+
+        if (tasks.Count == 0)
+        {
+            dlStack.Children.Add(new TextBlock { Text = "No downloads yet. Download mods from Workshop or tModLoader releases from Games.", FontSize = 12, Foreground = _p.Muted });
+        }
+        else
+        {
+            foreach (var t in tasks)
+            {
+                dlStack.Children.Add(Card(new StackPanel
+                {
+                    Spacing = 6,
+                    Children =
+                    {
+                        new Grid
+                        {
+                            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                            Children =
+                            {
+                                new TextBlock { Text = $"{t.Title}  ({t.Kind})", FontSize = 14, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                                new TextBlock
+                                {
+                                    Text = t.IsError ? "Failed" : t.IsActive ? $"{t.ProgressPercent}%" : "Done",
+                                    FontSize = 12,
+                                    FontWeight = FontWeight.SemiBold,
+                                    Foreground = t.IsError ? Brushes.OrangeRed : _p.Accent,
+                                    [Grid.ColumnProperty] = 1
+                                }
+                            }
+                        },
+                        new ProgressBar { Minimum = 0, Maximum = 100, Value = t.ProgressPercent, Height = 6, Foreground = t.IsError ? Brushes.OrangeRed : _p.Accent },
+                        new TextBlock { Text = $"{t.StartedLocal:T} · {t.Status}", FontSize = 11, Foreground = _p.Muted }
+                    }
+                }, pad: 10, bg: _p.SurfaceAlt));
+            }
+        }
+
+        var actStack = new StackPanel { Spacing = 6 };
+        actStack.Children.Add(new TextBlock { Text = $"Session Activity ({acts.Count})", FontSize = 16, FontWeight = FontWeight.Bold, Foreground = _p.Ink });
+        if (acts.Count == 0)
+        {
+            actStack.Children.Add(new TextBlock { Text = "No session events recorded yet.", FontSize = 12, Foreground = _p.Muted });
+        }
+        else
+        {
+            foreach (var a in acts.Take(30))
+            {
+                actStack.Children.Add(new TextBlock
+                {
+                    Text = $"[{a.TimeLocal:HH:mm:ss}] [{a.Kind}] {a.Message}",
+                    FontFamily = new FontFamily("Consolas, monospace"),
+                    FontSize = 12,
+                    Foreground = _p.Ink,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+        }
+
+        return new ScrollViewer
+        {
+            Content = new StackPanel
+            {
+                Spacing = 12,
+                Children = { Card(dlStack, pad: 16), Card(actStack, pad: 16) }
+            }
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // TOOLS -> BUILT-IN FILE BROWSER (Port of ui_library.rs build_files)
+    // ------------------------------------------------------------------
+    private Control BuildFileBrowserTab()
+    {
+        var rootFull = Path.GetFullPath(_cfg.DataRoot);
+        Directory.CreateDirectory(rootFull);
+        if (string.IsNullOrWhiteSpace(_fileBrowserDir) || !Directory.Exists(_fileBrowserDir) ||
+            !Path.GetFullPath(_fileBrowserDir).StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+        {
+            _fileBrowserDir = rootFull;
+        }
+
+        var curFull = Path.GetFullPath(_fileBrowserDir);
+        bool canGoUp = !curFull.Equals(rootFull, StringComparison.OrdinalIgnoreCase);
+
+        var navRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                PillButton("Root", LauncherIcons.Home, false, () => { _fileBrowserDir = rootFull; RebuildShell(); }),
+                PillButton("Up", null, false, () =>
+                {
+                    if (canGoUp)
+                    {
+                        var p = Directory.GetParent(curFull)?.FullName;
+                        if (p != null) { _fileBrowserDir = p; RebuildShell(); }
+                    }
+                }),
+                PillButton("Open in Explorer", LauncherIcons.Folder, true, () => OpenFolder(curFull)),
+                new TextBlock { Text = curFull, FontSize = 12, Foreground = _p.Muted, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }
+            }
+        };
+
+        var itemsStack = new StackPanel { Spacing = 6 };
+        try
+        {
+            foreach (var dir in Directory.GetDirectories(curFull).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                var dCap = dir;
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+                var ico = LauncherIcons.StrokeIcon(LauncherIcons.Folder, _p.Accent, 18);
+                ico.Margin = new Thickness(0, 0, 10, 0);
+                Grid.SetColumn(ico, 0);
+                row.Children.Add(ico);
+
+                var nameTxt = new TextBlock { Text = Path.GetFileName(dir), FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(nameTxt, 1);
+                row.Children.Add(nameTxt);
+
+                var openBtn = PillButton("Open", LauncherIcons.ChevronRight, false, () => { _fileBrowserDir = dCap; RebuildShell(); });
+                Grid.SetColumn(openBtn, 2);
+                row.Children.Add(openBtn);
+                itemsStack.Children.Add(Card(row, pad: 8, bg: _p.SurfaceAlt));
+            }
+
+            foreach (var file in Directory.GetFiles(curFull).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                var fCap = file;
+                var info = new FileInfo(file);
+                var sz = info.Length >= 1048576 ? $"{info.Length / 1048576.0:F2} MB" : $"{info.Length / 1024.0:F1} KB";
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
+                var ico = LauncherIcons.StrokeIcon(LauncherIcons.File, _p.Muted, 16);
+                ico.Margin = new Thickness(0, 0, 10, 0);
+                Grid.SetColumn(ico, 0);
+                row.Children.Add(ico);
+
+                var nameTxt = new TextBlock { Text = info.Name, FontSize = 13, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                Grid.SetColumn(nameTxt, 1);
+                row.Children.Add(nameTxt);
+
+                var szTxt = new TextBlock { Text = sz, FontSize = 11, Foreground = _p.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) };
+                Grid.SetColumn(szTxt, 2);
+                row.Children.Add(szTxt);
+
+                var delBtn = PillButton("Delete", null, false, () =>
+                {
+                    try { File.Delete(fCap); } catch { }
+                    RebuildShell();
+                });
+                Grid.SetColumn(delBtn, 3);
+                row.Children.Add(delBtn);
+                itemsStack.Children.Add(Card(row, pad: 8, bg: _p.SurfaceAlt));
+            }
+        }
+        catch (Exception ex)
+        {
+            itemsStack.Children.Add(new TextBlock { Text = $"Error reading directory: {ex.Message}", Foreground = Brushes.OrangeRed });
+        }
+
+        var dock = new DockPanel { LastChildFill = true };
+        var hdrCard = Card(navRow, pad: 12);
+        hdrCard.Margin = new Thickness(0, 0, 0, 10);
+        DockPanel.SetDock(hdrCard, Dock.Top);
+        dock.Children.Add(hdrCard);
+        dock.Children.Add(new ScrollViewer { Content = Card(itemsStack, pad: 12) });
         return dock;
     }
 
+    // ------------------------------------------------------------------
+    // TOOLS -> CONSOLE & DIAGNOSTIC LOGS (Severity Filter + Copy + Open tModLoader-Logs)
+    // ------------------------------------------------------------------
     private Control BuildConsoleTab()
     {
         var dock = new DockPanel { LastChildFill = true };
 
-        var toolbar = new StackPanel
+        var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
+        void AddT(Control c) { c.Margin = new Thickness(0, 0, 8, 6); toolbar.Children.Add(c); }
+
+        AddT(FilterChip("All", _consoleFilter == "all", () => { _consoleFilter = "all"; RebuildShell(); }));
+        AddT(FilterChip("Info", _consoleFilter == "info", () => { _consoleFilter = "info"; RebuildShell(); }));
+        AddT(FilterChip("Warn", _consoleFilter == "warn", () => { _consoleFilter = "warn"; RebuildShell(); }));
+        AddT(FilterChip("Error", _consoleFilter == "error", () => { _consoleFilter = "error"; RebuildShell(); }));
+
+        AddT(PillButton("Copy Log", LauncherIcons.File, false, async () =>
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(0, 0, 0, 10),
-            Children =
+            try
             {
-                PillButton("Clear Log", null, false, () =>
-                {
-                    _consoleBuffer.Clear();
-                    if (_activeConsoleBox != null) _activeConsoleBox.Text = "";
-                }),
-                PillButton("Save Log to File", LauncherIcons.Download, true, () =>
-                {
-                    var p = Path.Combine(_cfg.DataRoot, $"launcher-log-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
-                    Directory.CreateDirectory(_cfg.DataRoot);
-                    File.WriteAllText(p, _consoleBuffer.ToString());
-                    _statusMessage = $"Saved {Path.GetFileName(p)}";
-                    RebuildShell();
-                }),
-                new TextBlock { Text = _statusMessage, VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Foreground = _p.Accent }
+                var cb = TopLevel.GetTopLevel(this)?.Clipboard;
+                if (cb != null) await cb.SetTextAsync(_consoleBuffer.ToString());
+                _statusMessage = "Copied console log to clipboard.";
+                RebuildShell();
             }
-        };
-        DockPanel.SetDock(toolbar, Dock.Top);
-        dock.Children.Add(toolbar);
+            catch { }
+        }));
+        AddT(PillButton("Save Log", LauncherIcons.Download, true, () =>
+        {
+            var p = Path.Combine(_cfg.DataRoot, $"launcher-log-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            Directory.CreateDirectory(_cfg.DataRoot);
+            File.WriteAllText(p, _consoleBuffer.ToString());
+            _statusMessage = $"Saved {Path.GetFileName(p)}";
+            RebuildShell();
+        }));
+        AddT(PillButton("tModLoader-Logs", LauncherIcons.Folder, false, () =>
+        {
+            var tmlLogs = Path.Combine(Path.GetDirectoryName(_cfg.TmodLoaderPath) ?? _cfg.DataRoot, "tModLoader-Logs");
+            OpenFolder(Directory.Exists(tmlLogs) ? tmlLogs : _cfg.DataRoot);
+        }));
+        AddT(PillButton("Clear", null, false, () =>
+        {
+            _consoleBuffer.Clear();
+            if (_activeConsoleBox != null) _activeConsoleBox.Text = "";
+        }));
+
+        var hdr = Card(toolbar, pad: 10);
+        hdr.Margin = new Thickness(0, 0, 0, 10);
+        DockPanel.SetDock(hdr, Dock.Top);
+        dock.Children.Add(hdr);
+
+        string displayLog = _consoleBuffer.ToString();
+        if (_consoleFilter != "all")
+        {
+            var filteredLines = displayLog.Split('\n').Where(l => _consoleFilter switch
+            {
+                "error" => l.Contains("[ERR]", StringComparison.OrdinalIgnoreCase) || l.Contains("ERROR", StringComparison.OrdinalIgnoreCase) || l.Contains("FATAL", StringComparison.OrdinalIgnoreCase) || l.Contains("Exception", StringComparison.OrdinalIgnoreCase),
+                "warn" => l.Contains("WARN", StringComparison.OrdinalIgnoreCase) || l.Contains("Warning", StringComparison.OrdinalIgnoreCase),
+                "info" => l.Contains("INFO", StringComparison.OrdinalIgnoreCase) || l.Contains("[TmlPocketPc]", StringComparison.OrdinalIgnoreCase) || l.Contains("[MobilePerf", StringComparison.OrdinalIgnoreCase),
+                _ => true
+            });
+            displayLog = string.Join('\n', filteredLines);
+        }
 
         _activeConsoleBox = new TextBox
         {
@@ -225,7 +769,7 @@ public sealed partial class MainWindow
             Background = _p.SurfaceAlt,
             Foreground = _p.Ink,
             BorderBrush = _p.Edge,
-            Text = _consoleBuffer.ToString()
+            Text = displayLog
         };
         dock.Children.Add(Card(_activeConsoleBox, pad: 10));
         return dock;
@@ -1160,7 +1704,7 @@ public sealed partial class MainWindow
                 ChipsGroup("Max Gamepad Slots (FNA_GAMEPAD_NUM_GAMEPADS)", "Allow more than 4 simultaneous controllers via SDL2.",
                     [("4", "4 Controllers (Default)"), ("8", "8 Controllers")],
                     _cfg.MaxGamepads.ToString(), v => { _cfg.MaxGamepads = int.Parse(v); _cfg.Save(); RebuildShell(); }),
-                SettingToggleRow("Launch Without Steam (-nosteam)", "Starts tModLoader offline without initializing Steamworks.", _cfg.LaunchNoSteam, v => { _cfg.LaunchNoSteam = v; _cfg.Save(); }),
+                SettingToggleRow("Standalone Launch (No Steam Client Required)", "Bypasses Steam InstallVerifier & SocialAPI just like mobile tML-Pocket-Launcher so you never have to open Steam.", _cfg.LaunchNoSteam, v => { _cfg.LaunchNoSteam = v; _cfg.Save(); }),
                 SettingToggleRow("Skip Menu Selection (-skipselect)", "Skips character/world selection when combined with world args.", _cfg.LaunchSkipSelect, v => { _cfg.LaunchSkipSelect = v; _cfg.Save(); }),
                 SettingToggleRow("Auto-Backup Saves Before Launch", "Creates a timestamped .zip backup of Worlds & Players every time you launch.", _cfg.AutoBackupBeforeLaunch, v => { _cfg.AutoBackupBeforeLaunch = v; _cfg.Save(); }),
                 new TextBlock { Text = "Extra Launch Arguments:", FontSize = 12, Foreground = _p.Muted },
@@ -1376,7 +1920,7 @@ public sealed partial class MainWindow
             Children =
             {
                 new TextBlock { Text = "tML-Pocket-PC", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                new TextBlock { Text = "Version 0.7.3 · Desktop Port of tML-Pocket-Launcher", FontSize = 13, Foreground = _p.Muted }
+                new TextBlock { Text = "Version 0.8.0 · Desktop Port of tML-Pocket-Launcher", FontSize = 13, Foreground = _p.Muted }
             }
         });
 

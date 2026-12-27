@@ -117,8 +117,8 @@ public sealed partial class MainWindow
         double totalRamGb = gcInfo.TotalAvailableMemoryBytes / (1024.0 * 1024.0 * 1024.0);
         bool steamUp = IsSteamRunningOnPc();
         string steamModeLabel = _cfg.LaunchNoSteam
-            ? "Offline (-nosteam)"
-            : steamUp ? "Steam Detected" : "Auto-Offline (Steam closed)";
+            ? "Standalone (No Steam Needed)"
+            : steamUp ? "Steam Client Active" : "Steam Closed (Auto-Standalone)";
 
         var engineHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 0, 0, 10) };
         engineHeader.Children.Add(new StackPanel
@@ -749,7 +749,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = "tML-Pocket-PC Releases & tModLoader Updates", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = "Installed launcher: v0.7.3 (Code-faithful UI, Steam native fix, TMLP1: Mod Packs, Game Instances)", FontSize = 13, Foreground = _p.Muted },
+                    new TextBlock { Text = "Installed launcher: v0.8.0 (Code-faithful UI, Steam native fix, TMLP1: Mod Packs, Game Instances)", FontSize = 13, Foreground = _p.Muted },
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -947,46 +947,193 @@ public sealed partial class MainWindow
 
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         if (_bmpTml != null)
-            header.Children.Add(new Image { Source = _bmpTml, Width = 38, Height = 38 });
+            header.Children.Add(new Image { Source = _bmpTml, Width = 40, Height = 40 });
         header.Children.Add(new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "tModLoader Runtime", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                new TextBlock { Text = IsTmlReady ? "Installed and ready for multicore launch" : "Download or locate tModLoader.dll", FontSize = 12, Foreground = _p.Muted }
+                new TextBlock { Text = "tModLoader Versions & Catalog", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                new TextBlock { Text = IsTmlReady ? $"Active: {_cfg.TmodLoaderPath}" : "Download any official tModLoader release or select a local path", FontSize = 12, Foreground = _p.Muted, TextTrimming = TextTrimming.CharacterEllipsis }
             }
         });
 
+        var currentCard = Card(new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                header,
+                tmlPathBox,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        PillButton("Download Latest Stable", LauncherIcons.Download, true, () => _ = DownloadLatestTmlAsync()),
+                        PillButton("Auto-Detect Steam tML", LauncherIcons.Search, false, () =>
+                        {
+                            _cfg.TmodLoaderPath = LauncherConfig.DetectTmodLoader() ?? _cfg.TmodLoaderPath;
+                            _cfg.Save();
+                            RebuildShell();
+                        }),
+                        PillButton(_tmlCatalogLoading ? "Refreshing..." : "Refresh Catalog", LauncherIcons.Sliders, false, () => _ = LoadTmlCatalogAsync())
+                    }
+                },
+                new TextBlock { Text = _statusMessage, FontSize = 12, Foreground = _p.Accent }
+            }
+        }, pad: 18);
+
+        // Installed Versions Switcher (ui_library.rs build_installed_versions)
+        var installed = TmlDownloader.ListInstalledVersions(_cfg.TmodLoaderPath);
+        var instStack = new StackPanel { Spacing = 8 };
+        instStack.Children.Add(new TextBlock { Text = $"Installed Versions ({installed.Count})", FontSize = 16, FontWeight = FontWeight.Bold, Foreground = _p.Ink });
+        if (installed.Count == 0)
+        {
+            instStack.Children.Add(new TextBlock { Text = "No local tModLoader installations found yet. Install one from the catalog below.", FontSize = 12, Foreground = _p.Muted });
+        }
+        else
+        {
+            foreach (var v in installed)
+            {
+                bool active = !string.IsNullOrWhiteSpace(_cfg.TmodLoaderPath) &&
+                              Path.GetFullPath(_cfg.TmodLoaderPath).Equals(v.DllPath, StringComparison.OrdinalIgnoreCase);
+                var captured = v;
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                row.Children.Add(new StackPanel
+                {
+                    Spacing = 2,
+                    Children =
+                    {
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 8,
+                            Children =
+                            {
+                                new TextBlock { Text = v.Tag, FontSize = 14, FontWeight = FontWeight.Bold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center },
+                                BadgePill(active ? "Active" : v.IsExternal ? "External" : "Managed", accent: active)
+                            }
+                        },
+                        new TextBlock { Text = v.DllPath, FontSize = 11, Foreground = _p.Muted, TextTrimming = TextTrimming.CharacterEllipsis }
+                    }
+                });
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                if (!active)
+                    btns.Children.Add(PillButton("Use", LauncherIcons.Check, true, () => { _cfg.TmodLoaderPath = captured.DllPath; _cfg.Save(); _statusMessage = $"Switched tML to {captured.Tag}."; RebuildShell(); }));
+                btns.Children.Add(PillButton("Open", LauncherIcons.Folder, false, () => OpenFolder(captured.FolderPath)));
+                if (!v.IsExternal && !active)
+                    btns.Children.Add(PillButton("Delete", null, false, () => { TmlDownloader.DeleteInstalledVersion(captured); _statusMessage = $"Deleted {captured.Tag}."; RebuildShell(); }));
+                Grid.SetColumn(btns, 1);
+                row.Children.Add(btns);
+                instStack.Children.Add(Card(row, pad: 10, bg: _p.SurfaceAlt));
+            }
+        }
+
+        // Official GitHub Releases Catalog (ui_library.rs build_catalog)
+        var catStack = new StackPanel { Spacing = 8 };
+        catStack.Children.Add(new TextBlock { Text = "Official tModLoader Releases (GitHub)", FontSize = 16, FontWeight = FontWeight.Bold, Foreground = _p.Ink });
+        if (_tmlCatalogLoading)
+        {
+            catStack.Children.Add(new TextBlock { Text = "Loading official tModLoader releases from GitHub...", FontSize = 12, Foreground = _p.Muted });
+        }
+        else if (_tmlCatalog.Count == 0)
+        {
+            catStack.Children.Add(PillButton("Load Official Release Catalog", LauncherIcons.Download, false, () => _ = LoadTmlCatalogAsync()));
+        }
+        else
+        {
+            foreach (var rel in _tmlCatalog)
+            {
+                var rCap = rel;
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                row.Children.Add(new StackPanel
+                {
+                    Spacing = 2,
+                    Children =
+                    {
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 8,
+                            Children =
+                            {
+                                new TextBlock { Text = rel.Tag, FontSize = 14, FontWeight = FontWeight.Bold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center },
+                                BadgePill(rel.IsPrerelease ? "Preview" : "Stable", accent: !rel.IsPrerelease)
+                            }
+                        },
+                        new TextBlock
+                        {
+                            Text = $"{rel.Name} · {(rel.SizeBytes > 0 ? $"{rel.SizeBytes / 1048576.0:F1} MB · " : "")}{rel.PublishedUtc:yyyy-MM-dd}",
+                            FontSize = 11,
+                            Foreground = _p.Muted
+                        }
+                    }
+                });
+                var dlBtn = PillButton("Install", LauncherIcons.Download, false, () => _ = DownloadSpecificTmlReleaseAsync(rCap));
+                Grid.SetColumn(dlBtn, 1);
+                row.Children.Add(dlBtn);
+                catStack.Children.Add(Card(row, pad: 10, bg: _p.SurfaceAlt));
+            }
+        }
+
         return new ScrollViewer
         {
-            Content = Card(new StackPanel
+            Content = new StackPanel
             {
                 Spacing = 12,
-                Children =
-                {
-                    header,
-                    new TextBlock { Text = "tModLoader.dll Path:", FontSize = 12, Foreground = _p.Muted },
-                    tmlPathBox,
-                    new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 10,
-                        Children =
-                        {
-                            PillButton("Download Latest tModLoader", LauncherIcons.Download, true, () => _ = DownloadLatestTmlAsync()),
-                            PillButton("Auto-Detect Steam tModLoader", LauncherIcons.Search, false, () =>
-                            {
-                                _cfg.TmodLoaderPath = LauncherConfig.DetectTmodLoader() ?? _cfg.TmodLoaderPath;
-                                _cfg.Save();
-                                RebuildShell();
-                            })
-                        }
-                    },
-                    new TextBlock { Text = _statusMessage, FontSize = 12, Foreground = _p.Accent }
-                }
-            }, pad: 18)
+                Children = { currentCard, Card(instStack, pad: 16), Card(catStack, pad: 16) }
+            }
         };
+    }
+
+    private async Task LoadTmlCatalogAsync()
+    {
+        if (_tmlCatalogLoading) return;
+        _tmlCatalogLoading = true;
+        Dispatcher.UIThread.Post(RebuildShell);
+        try
+        {
+            _tmlCatalog = await TmlDownloader.ListReleasesAsync(15);
+            _statusMessage = $"Loaded {_tmlCatalog.Count} official tModLoader releases.";
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Catalog fetch failed: {ex.Message}";
+            AppendLog("[tML ERR] " + ex);
+        }
+        finally
+        {
+            _tmlCatalogLoading = false;
+            Dispatcher.UIThread.Post(RebuildShell);
+        }
+    }
+
+    private async Task DownloadSpecificTmlReleaseAsync(TmlReleaseInfo release)
+    {
+        var task = _downloads.StartTask($"tModLoader {release.Tag}", "tModLoader");
+        try
+        {
+            _statusMessage = $"Downloading tModLoader {release.Tag}...";
+            Dispatcher.UIThread.Post(RebuildShell);
+            var dll = await TmlDownloader.DownloadReleaseAsync(release, (msg, pct) =>
+            {
+                _downloads.UpdateTask(task, msg, pct);
+                Dispatcher.UIThread.Post(() => { _statusMessage = msg; AppendLog("[tML] " + msg); });
+            });
+            _cfg.TmodLoaderPath = dll;
+            _cfg.Save();
+            _downloads.CompleteTask(task, $"Ready ({release.Tag})");
+            _statusMessage = $"Installed and activated tModLoader {release.Tag}!";
+        }
+        catch (Exception ex)
+        {
+            _downloads.FailTask(task, ex.Message);
+            _statusMessage = $"Download failed: {ex.Message}";
+            AppendLog("[tML ERR] " + ex);
+        }
+        Dispatcher.UIThread.Post(RebuildShell);
     }
 
     private Button ColorActionButton(string label, string iconPath, IBrush bg, Action onClick)

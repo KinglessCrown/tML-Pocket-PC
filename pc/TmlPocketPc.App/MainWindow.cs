@@ -46,6 +46,49 @@ public sealed partial class MainWindow : Window
     private string _renameInstanceId = "";
     private string _renameInstanceDraft = "";
 
+    // v0.8.0: Download Queue, tML Catalog, Workshop Details & Resources, Mod Updates, Cloud Saves, Visual ModConfig, File Browser, Console Filter
+    private readonly DownloadQueueManager _downloads = new();
+    private List<TmlReleaseInfo> _tmlCatalog = new();
+    private bool _tmlCatalogLoading = false;
+    private bool _tmlCatalogLoaded = false;
+
+    private WorkshopCardData? _detailItem;
+    private string _detailTab = "overview"; // overview, changelog, comments
+    private bool _detailLoading = false;
+    private string _detailFullDesc = "";
+    private string _detailCreatorId = "";
+    private long _detailFileSize = 0;
+    private List<string> _detailDepIds = new();
+    private List<(long Ts, string Desc)> _detailChanges = new();
+    private List<(string Author, string Time, string Text, bool IsCreator)> _detailComments = new();
+
+    private string _wsResQuery = "";
+    private string _wsResCategory = "@terraria-packs"; // @terraria-packs or @terraria-worlds
+    private bool _wsResLoading = false;
+    private string _wsResStatus = "Browse Terraria Steam Workshop Resource Packs & Adventure Worlds.";
+    private List<WorkshopCardData> _wsResItems = new();
+    private bool _wsResLoadedOnce = false;
+
+    private readonly Dictionary<string, (string WorkshopId, string LatestVersion)> _modUpdates = new(StringComparer.OrdinalIgnoreCase);
+    private bool _checkingUpdates = false;
+
+    private string _renamingSavePath = "";
+    private string _renameSaveDraft = "";
+    private bool _cloudLoading = false;
+    private string _cloudStatus = "Sign in to Steam in Games to import Cloud Worlds, Characters & Subscribed Mods.";
+    private List<CloudItemData> _cloudWorlds = new();
+    private List<CloudItemData> _cloudPlayers = new();
+    private List<WorkshopCardData> _cloudMods = new();
+
+    private string _inspectedModPath = "";
+    private System.Text.Json.Nodes.JsonObject? _inspectedSchema;
+    private int _inspectedConfigIndex = 0;
+    private bool _inspectedLoading = false;
+    private bool _modConfigRawMode = false;
+
+    private string _fileBrowserDir = "";
+    private string _consoleFilter = "all"; // all, info, warn, error
+
     // Manage filters
     private string _manageFilter = "all"; // all, enabled, disabled
     private string _manageSearch = "";
@@ -97,7 +140,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        Title = "tML-Pocket-PC v0.7.3";
+        Title = "tML-Pocket-PC v0.8.0";
         Width = 1140;
         Height = 730;
         MinWidth = 900;
@@ -252,6 +295,16 @@ public sealed partial class MainWindow : Window
         {
             _workshopLoadedOnce = true;
             _ = QueryWorkshopAsync();
+        }
+        else if (route == "mods" && _modsTab == "resources" && !_wsResLoadedOnce && !_wsResLoading)
+        {
+            _wsResLoadedOnce = true;
+            _ = QueryWorkshopResourcesAsync();
+        }
+        else if (route == "games" && _gamesTab == "tml" && !_tmlCatalogLoaded && !_tmlCatalogLoading)
+        {
+            _tmlCatalogLoaded = true;
+            _ = LoadTmlCatalogAsync();
         }
     }
 
@@ -440,10 +493,10 @@ public sealed partial class MainWindow : Window
                 [("mods", "Mods"), ("resources", "Resources"), ("develop", "Develop mods")],
                 _modsTab, t => { _modsTab = t; RebuildShell(); }),
             "manage" => BuildSegmentedBar(
-                [("mods", "Mod management"), ("characters", "Characters"), ("worlds", "Worlds"), ("packs", "Mod packs")],
+                [("mods", "Mod management"), ("resources", "Resources"), ("characters", "Characters"), ("worlds", "Worlds"), ("packs", "Mod packs")],
                 _manageTab, t => { _manageTab = t; RebuildShell(); }),
             "tools" => BuildSegmentedBar(
-                [("benchmarks", "Benchmarks"), ("patches", "Patches & Configs"), ("console", "Console")],
+                [("benchmarks", "Benchmarks"), ("patches", "ModConfigs & Patches"), ("downloads", "Downloads"), ("files", "Files"), ("console", "Console")],
                 _toolsTab, t => { _toolsTab = t; RebuildShell(); }),
             _ => null
         };
@@ -469,7 +522,11 @@ public sealed partial class MainWindow : Window
         }
 
         rightStack.Children.Add(CircleIconButton(LauncherIcons.Info, "About & Diagnostics", () => Navigate("settings", "about")));
-        rightStack.Children.Add(CircleIconButton(LauncherIcons.Download, "Live Console & Downloads", () => Navigate("tools", "console")));
+        var activeDl = _downloads.ActiveCount;
+        if (activeDl > 0)
+            rightStack.Children.Add(PillButton($"{activeDl} active", LauncherIcons.Download, true, () => Navigate("tools", "downloads")));
+        else
+            rightStack.Children.Add(CircleIconButton(LauncherIcons.Download, "Download Tasks & Activity", () => Navigate("tools", "downloads")));
 
         Grid.SetColumn(rightStack, 2);
         bar.Children.Add(rightStack);
@@ -743,6 +800,7 @@ public sealed partial class MainWindow : Window
         psi.Environment["TML_PERF_MOD_LOAD"] = _cfg.ModLoadFastPath ? "1" : "0";
         psi.Environment["TML_FAST_MOD_LOAD"] = _cfg.SkipEagerModJit ? "1" : "0";
         psi.Environment["TML_GAME_FRAME_RATE_CAP"] = _cfg.GameFrameRateCap.ToString();
+        psi.Environment["TML_USE_STEAM_CLIENT"] = _cfg.LaunchNoSteam ? "0" : "1";
 
         if (_cfg.GameCoresMode == "custom" && !string.IsNullOrWhiteSpace(_cfg.CustomCoresCsv))
             psi.Environment["TML_GAME_CORES"] = _cfg.CustomCoresCsv;
@@ -809,7 +867,9 @@ public sealed partial class MainWindow : Window
         }
 
         _consoleBuffer.Clear();
-        AppendLog($"[Launcher] Starting {hostExe} (Profile: {_activeProfile}, Perf: {_cfg.PerfProfile}, FNA3D: {_cfg.Fna3dDriver})...");
+        var steamTag = _cfg.LaunchNoSteam ? "Standalone (No Steam)" : "Steam Client";
+        _downloads.LogActivity("Launch", $"Launching {_activeProfile} ({steamTag}, Perf: {_cfg.PerfProfile})");
+        AppendLog($"[Launcher] Starting {hostExe} (Profile: {_activeProfile}, Mode: {steamTag}, Perf: {_cfg.PerfProfile}, FNA3D: {_cfg.Fna3dDriver})...");
         _runningProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _runningProcess.OutputDataReceived += (_, e) =>
         {
@@ -923,4 +983,15 @@ public sealed class WorkshopCardData
     public int PreviewCount { get; set; }
     public string PreviewUrl { get; set; } = "";
     public string BannerUrl { get; set; } = "";
+}
+
+public sealed class CloudItemData
+{
+    public uint AppId { get; set; }
+    public string AppName { get; set; } = "";
+    public string Filename { get; set; } = "";
+    public long FileSize { get; set; }
+    public string Sha { get; set; } = "";
+    public string Url { get; set; } = "";
+    public string Kind { get; set; } = "";
 }
