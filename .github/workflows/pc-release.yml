@@ -1,0 +1,133 @@
+name: Release tML-Pocket-PC (Windows & Linux x64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    name: Build Windows x64 Release Zip
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build Rust perf-core (tml_perf_core.dll)
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path android/native/perf-rs/crates/perf-core/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Download tModLoader references
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/game-references, build/tml-dl | Out-Null
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases/latest"
+          $asset = $rel.assets | Where-Object { $_.name -eq "tModLoader.zip" } | Select-Object -First 1
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile build/tml-dl/tModLoader.zip
+          Expand-Archive -Path build/tml-dl/tModLoader.zip -DestinationPath build/tml-dl/extracted -Force
+          Copy-Item build/tml-dl/extracted/*.dll build/game-references/ -Force
+          Get-ChildItem build/tml-dl/extracted/Libraries -Recurse -Filter *.dll | Copy-Item -Destination build/game-references/ -Force
+          Remove-Item build/game-references/tModCodeAssist*.dll -Force -ErrorAction SilentlyContinue
+
+      - name: Publish CLI & GUI (win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r win-x64 --self-contained false -o dist/tML-Pocket-PC-win-x64
+          dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj -c Release -r win-x64 --self-contained false -o dist/tML-Pocket-PC-win-x64
+          Copy-Item android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll dist/tML-Pocket-PC-win-x64/ -Force
+          New-Item -ItemType Directory -Force -Path dist/tML-Pocket-PC-win-x64/monomod | Out-Null
+          Copy-Item external/monomod/*.dll dist/tML-Pocket-PC-win-x64/monomod/ -Force
+          Copy-Item pc/README-PC.md dist/tML-Pocket-PC-win-x64/README.md -Force
+          Set-Content -Path dist/tML-Pocket-PC-win-x64/Launch-tML-Pocket-PC.bat -Value "@echo off`r`nstart `"`" `"%~dp0TmlPocketPc.App.exe`""
+          Compress-Archive -Path dist/tML-Pocket-PC-win-x64/* -DestinationPath dist/tML-Pocket-PC-win-x64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-win-x64
+          path: dist/tML-Pocket-PC-win-x64.zip
+
+  build-linux-x64:
+    name: Build Linux x64 Release Tarball
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build Rust perf-core (libtml_perf_core.so)
+        run: |
+          cargo build --release --manifest-path android/native/perf-rs/crates/perf-core/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Download tModLoader references
+        run: |
+          mkdir -p build/game-references build/tml-dl/extracted
+          URL=$(curl -s https://api.github.com/repos/tModLoader/tModLoader/releases/latest | jq -r '.assets[] | select(.name=="tModLoader.zip") | .browser_download_url')
+          curl -L "$URL" -o build/tml-dl/tModLoader.zip
+          unzip -q build/tml-dl/tModLoader.zip -d build/tml-dl/extracted
+          cp -f build/tml-dl/extracted/*.dll build/game-references/
+          find build/tml-dl/extracted/Libraries -name '*.dll' -exec cp -f {} build/game-references/ \;
+          rm -f build/game-references/tModCodeAssist*.dll
+
+      - name: Publish CLI & GUI (linux-x64)
+        run: |
+          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r linux-x64 --self-contained false -o dist/tML-Pocket-PC-linux-x64
+          dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj -c Release -r linux-x64 --self-contained false -o dist/tML-Pocket-PC-linux-x64
+          cp -f android/native/perf-rs/target/x86_64-unknown-linux-gnu/release/libtml_perf_core.so dist/tML-Pocket-PC-linux-x64/
+          mkdir -p dist/tML-Pocket-PC-linux-x64/monomod
+          cp -f external/monomod/*.dll dist/tML-Pocket-PC-linux-x64/monomod/
+          cp -f pc/README-PC.md dist/tML-Pocket-PC-linux-x64/README.md
+          printf '#!/usr/bin/env bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexec "$DIR/TmlPocketPc.App" "$@"\n' > dist/tML-Pocket-PC-linux-x64/launch.sh
+          chmod +x dist/tML-Pocket-PC-linux-x64/launch.sh dist/tML-Pocket-PC-linux-x64/TmlPocketPc dist/tML-Pocket-PC-linux-x64/TmlPocketPc.App
+          tar -czf dist/tML-Pocket-PC-linux-x64.tar.gz -C dist tML-Pocket-PC-linux-x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: dist/tML-Pocket-PC-linux-x64.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows-x64, build-linux-x64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum tML-Pocket-PC-win-x64.zip tML-Pocket-PC-linux-x64.tar.gz > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/tML-Pocket-PC-win-x64.zip
+            release-assets/tML-Pocket-PC-linux-x64.tar.gz
+            release-assets/SHA256SUMS.txt

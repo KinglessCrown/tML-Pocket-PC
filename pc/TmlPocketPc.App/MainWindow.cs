@@ -36,15 +36,20 @@ public sealed class MainWindow : Window
     private readonly Slider _lightSlider;
     private readonly TextBlock _lightValue;
 
+    // Mods tab controls
+    private readonly StackPanel _modsListPanel;
+    private readonly TextBlock _modsSummary;
+    private List<ModEntry> _mods = new();
+
     private Process? _runningProcess;
 
     public MainWindow()
     {
-        Title = "tML-Pocket-PC Launcher";
-        Width = 860;
-        Height = 620;
-        MinWidth = 720;
-        MinHeight = 520;
+        Title = "tML-Pocket-PC Launcher v0.3.0";
+        Width = 900;
+        Height = 650;
+        MinWidth = 740;
+        MinHeight = 540;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
         _cfg = LauncherConfig.LoadOrDetect();
@@ -64,6 +69,9 @@ public sealed class MainWindow : Window
             _contentBox.Text = LauncherConfig.DetectTerrariaContent() ?? _contentBox.Text;
             _statusText.Text = "Auto-detection complete.";
         };
+
+        var openDataBtn = new Button { Content = "Open Data Folder" };
+        openDataBtn.Click += (_, _) => OpenFolder(_dataBox.Text?.Trim() ?? _cfg.DataRoot);
 
         _launchBtn = new Button
         {
@@ -103,13 +111,51 @@ public sealed class MainWindow : Window
                     Orientation = Orientation.Horizontal,
                     Spacing = 10,
                     Margin = new Thickness(0, 8, 0, 0),
-                    Children = { _launchBtn, _stopBtn, detectBtn }
+                    Children = { _launchBtn, _stopBtn, detectBtn, openDataBtn }
                 },
                 _statusText
             }
         };
 
-        // --- TAB 2: PERFORMANCE & MULTICORE ---
+        // --- TAB 2: MOD MANAGER ---
+        _modsSummary = new TextBlock { Text = "Scanning Mods folder...", FontWeight = FontWeight.SemiBold };
+        _modsListPanel = new StackPanel { Spacing = 6 };
+
+        var refreshModsBtn = new Button { Content = "Refresh Mods" };
+        refreshModsBtn.Click += (_, _) => RefreshMods();
+
+        var enableAllBtn = new Button { Content = "Enable All" };
+        enableAllBtn.Click += (_, _) => { foreach (var m in _mods) m.Enabled = true; SaveModsAndRedraw(); };
+
+        var disableAllBtn = new Button { Content = "Disable All" };
+        disableAllBtn.Click += (_, _) => { foreach (var m in _mods) m.Enabled = false; SaveModsAndRedraw(); };
+
+        var openModsBtn = new Button { Content = "Open Mods Folder" };
+        openModsBtn.Click += (_, _) => OpenFolder(ModManager.GetModsDir(CurrentDataRoot()));
+
+        var modsToolbar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 0, 0, 8),
+            Children = { refreshModsBtn, enableAllBtn, disableAllBtn, openModsBtn }
+        };
+
+        var modsTabPanel = new DockPanel
+        {
+            Margin = new Thickness(16),
+            LastChildFill = true,
+            Children =
+            {
+                modsToolbar,
+                _modsSummary,
+                new ScrollViewer { Content = _modsListPanel, Margin = new Thickness(0, 8, 0, 0) }
+            }
+        };
+        DockPanel.SetDock(modsToolbar, Dock.Top);
+        DockPanel.SetDock(_modsSummary, Dock.Top);
+
+        // --- TAB 3: PERFORMANCE & MULTICORE ---
         _chkMulticore = new CheckBox { Content = "Multicore Parallel Tuning (BigLittleParallelTuning)", IsChecked = _perf.BigLittleParallelTuning };
         _chkSimd = new CheckBox { Content = "SIMD Light Blur (Rust perf-core)", IsChecked = _perf.SimdLightBlur };
         _chkTileBatch = new CheckBox { Content = "Tile Draw Batching", IsChecked = _perf.TileBatching };
@@ -136,6 +182,15 @@ public sealed class MainWindow : Window
                 _lightValue.Text = $"Lighting Update Cadence (1 = every frame): {(int)_lightSlider.Value}";
         };
 
+        var presetFlagship = new Button { Content = "Flagship PC" };
+        presetFlagship.Click += (_, _) => ApplyPerfPreset(6000, 1, true, true);
+
+        var presetBalanced = new Button { Content = "Balanced" };
+        presetBalanced.Click += (_, _) => ApplyPerfPreset(2500, 1, true, true);
+
+        var presetLowEnd = new Button { Content = "Low-End / Potato" };
+        presetLowEnd.Click += (_, _) => ApplyPerfPreset(600, 2, true, true);
+
         var savePerfBtn = new Button { Content = "Save PerfConfig.json", Padding = new Thickness(16, 8) };
         savePerfBtn.Click += (_, _) =>
         {
@@ -152,6 +207,12 @@ public sealed class MainWindow : Window
                 Children =
                 {
                     new TextBlock { Text = "tML-Pocket-Patches & Multicore Settings", FontSize = 16, FontWeight = FontWeight.Bold },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 8,
+                        Children = { new TextBlock { Text = "Presets:", VerticalAlignment = VerticalAlignment.Center }, presetFlagship, presetBalanced, presetLowEnd }
+                    },
                     _chkMulticore, _chkSimd, _chkTileBatch, _chkSpriteFast,
                     _chkHotLoop, _chkGcLowLat, _chkAssetCache, _chkDustCull, _chkVisualCull,
                     _dustValue, _dustSlider,
@@ -161,7 +222,7 @@ public sealed class MainWindow : Window
             }
         };
 
-        // --- TAB 3: LIVE CONSOLE ---
+        // --- TAB 4: LIVE CONSOLE ---
         _consoleBox = new TextBox
         {
             IsReadOnly = true,
@@ -191,17 +252,86 @@ public sealed class MainWindow : Window
             Items =
             {
                 new TabItem { Header = "Play", Content = playPanel },
+                new TabItem { Header = "Mods", Content = modsTabPanel },
                 new TabItem { Header = "Performance & Multicore", Content = perfPanel },
                 new TabItem { Header = "Console", Content = consolePanel }
             }
         };
+
+        RefreshMods();
+    }
+
+    private string CurrentDataRoot() =>
+        string.IsNullOrWhiteSpace(_dataBox.Text) ? LauncherConfig.DefaultDataRoot() : _dataBox.Text.Trim();
+
+    private void ApplyPerfPreset(int dustBudget, int lightCadence, bool multicore, bool fastPaths)
+    {
+        _chkMulticore.IsChecked = multicore;
+        _chkSimd.IsChecked = fastPaths;
+        _chkTileBatch.IsChecked = fastPaths;
+        _chkSpriteFast.IsChecked = fastPaths;
+        _chkHotLoop.IsChecked = fastPaths;
+        _chkGcLowLat.IsChecked = fastPaths;
+        _chkAssetCache.IsChecked = fastPaths;
+        _chkDustCull.IsChecked = fastPaths;
+        _chkVisualCull.IsChecked = fastPaths;
+        _dustSlider.Value = dustBudget;
+        _lightSlider.Value = lightCadence;
+        SaveAllConfig();
+        _statusText.Text = $"Applied preset (Dust={dustBudget}, LightCadence={lightCadence}).";
+    }
+
+    private void RefreshMods()
+    {
+        _mods = ModManager.LoadMods(CurrentDataRoot());
+        RedrawModsList();
+    }
+
+    private void SaveModsAndRedraw()
+    {
+        ModManager.SaveEnabled(CurrentDataRoot(), _mods);
+        RedrawModsList();
+    }
+
+    private void RedrawModsList()
+    {
+        _modsListPanel.Children.Clear();
+        int enabledCount = _mods.Count(m => m.Enabled);
+        _modsSummary.Text = $"{_mods.Count} mod(s) found ({enabledCount} enabled) in {ModManager.GetModsDir(CurrentDataRoot())}";
+
+        if (_mods.Count == 0)
+        {
+            _modsListPanel.Children.Add(new TextBlock
+            {
+                Text = "No .tmod files found yet. Drop .tmod files into the Mods folder and click Refresh Mods.",
+                Foreground = Brushes.Gray
+            });
+            return;
+        }
+
+        foreach (var mod in _mods)
+        {
+            var sizeMb = mod.SizeBytes / (1024.0 * 1024.0);
+            var cb = new CheckBox
+            {
+                Content = $"{mod.Name}  ({sizeMb:F2} MB)",
+                IsChecked = mod.Enabled
+            };
+            cb.IsCheckedChanged += (_, _) =>
+            {
+                mod.Enabled = cb.IsChecked == true;
+                ModManager.SaveEnabled(CurrentDataRoot(), _mods);
+                _modsSummary.Text = $"{_mods.Count} mod(s) found ({_mods.Count(m => m.Enabled)} enabled) in {ModManager.GetModsDir(CurrentDataRoot())}";
+            };
+            _modsListPanel.Children.Add(cb);
+        }
     }
 
     private void SaveAllConfig()
     {
         _cfg.TmodLoaderPath = _tmlBox.Text?.Trim() ?? "";
         _cfg.TerrariaContentPath = _contentBox.Text?.Trim() ?? "";
-        _cfg.DataRoot = string.IsNullOrWhiteSpace(_dataBox.Text) ? LauncherConfig.DefaultDataRoot() : _dataBox.Text.Trim();
+        _cfg.DataRoot = CurrentDataRoot();
         _cfg.ExtraArgs = _argsBox.Text?.Trim() ?? "";
         _cfg.Save();
 
@@ -290,5 +420,18 @@ public sealed class MainWindow : Window
             _consoleBox.Text += line + Environment.NewLine;
             _consoleBox.CaretIndex = _consoleBox.Text.Length;
         });
+    }
+
+    private static void OpenFolder(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            if (OperatingSystem.IsWindows())
+                Process.Start(new ProcessStartInfo("explorer.exe", path) { UseShellExecute = true });
+            else if (OperatingSystem.IsLinux())
+                Process.Start(new ProcessStartInfo("xdg-open", path) { UseShellExecute = true });
+        }
+        catch { }
     }
 }
