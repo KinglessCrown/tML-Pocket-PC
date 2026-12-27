@@ -128,6 +128,30 @@ static int RunLauncher(string[] args, ref DesktopAssemblyResolver? activeResolve
         passThroughArgs.Add(gameRoot);
     }
 
+    // 4b. Handle Steamworks cleanly when launching outside the Steam client:
+    //     - If Steam is running, set SteamAppId/SteamGameId=1281930 so SteamAPI.Init() connects.
+    //     - If Steam is NOT running, automatically pass -nosteam so tModLoader boots offline instead of crashing.
+    bool hasNoSteam = passThroughArgs.Any(a => a.Equals("-nosteam", StringComparison.OrdinalIgnoreCase));
+    if (!hasNoSteam)
+    {
+        bool steamRunning = IsSteamClientRunning();
+        if (steamRunning)
+        {
+            Environment.SetEnvironmentVariable("SteamAppId", "1281930");
+            Environment.SetEnvironmentVariable("SteamGameId", "1281930");
+            Console.WriteLine("[TmlPocketPc] Steam client detected; configured SteamAppId=1281930.");
+        }
+        else
+        {
+            passThroughArgs.Add("-nosteam");
+            Console.WriteLine("[TmlPocketPc] Steam client is not running; launching in offline mode (-nosteam). Start Steam for online/Workshop features.");
+        }
+    }
+    else
+    {
+        Console.WriteLine("[TmlPocketPc] Launching in offline mode (-nosteam).");
+    }
+
     // 5. Register process-lifetime OS-aware DesktopAssemblyResolver (NOT disposed on Main return!)
     var monoModDir = Path.Combine(appDir, "monomod");
     if (!Directory.Exists(monoModDir))
@@ -165,6 +189,21 @@ static int RunLauncher(string[] args, ref DesktopAssemblyResolver? activeResolve
         Console.Error.WriteLine(tie.InnerException.ToString());
         return 1;
     }
+}
+
+static bool IsSteamClientRunning()
+{
+    try
+    {
+        if (OperatingSystem.IsWindows())
+            return Process.GetProcessesByName("steam").Length > 0;
+        if (OperatingSystem.IsLinux())
+            return Process.GetProcessesByName("steam").Length > 0 || Process.GetProcessesByName("steamwebhelper").Length > 0;
+        if (OperatingSystem.IsMacOS())
+            return Process.GetProcessesByName("steam_osx").Length > 0;
+    }
+    catch { }
+    return false;
 }
 
 static void ApplyDesktopCpuSettings()

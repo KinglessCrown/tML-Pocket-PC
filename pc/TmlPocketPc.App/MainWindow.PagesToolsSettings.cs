@@ -1057,9 +1057,25 @@ public sealed partial class MainWindow
             Children =
             {
                 new TextBlock { Text = "Interface Appearance", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                ChipsGroup("Theme Mode", "Switch between Dark and Light palettes across all skins.",
-                    [("dark", "☾ Dark"), ("light", "☼ Light")],
-                    _cfg.DarkMode ? "dark" : "light", v => ApplyTheme(_cfg.ThemeSkin, v == "dark")),
+                new StackPanel
+                {
+                    Spacing = 6,
+                    Children =
+                    {
+                        new TextBlock { Text = "Theme Mode", FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = _p.Ink },
+                        new TextBlock { Text = "Switch between Dark and Light palettes across all skins.", FontSize = 11, Foreground = _p.Muted },
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 8,
+                            Children =
+                            {
+                                PillButton("Dark", LauncherIcons.Moon, _cfg.DarkMode, () => ApplyTheme(_cfg.ThemeSkin, true)),
+                                PillButton("Light", LauncherIcons.Sun, !_cfg.DarkMode, () => ApplyTheme(_cfg.ThemeSkin, false))
+                            }
+                        }
+                    }
+                },
                 skinGrid,
                 ChipsGroup("Launcher Font", "Select the typography used across the launcher.",
                     [("system", "System / Inter"), ("mono", "Monospace (Consolas)"), ("serif", "Serif")],
@@ -1360,7 +1376,7 @@ public sealed partial class MainWindow
             Children =
             {
                 new TextBlock { Text = "tML-Pocket-PC", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                new TextBlock { Text = "Version 0.7.2 · Desktop Port of tML-Pocket-Launcher", FontSize = 13, Foreground = _p.Muted }
+                new TextBlock { Text = "Version 0.7.3 · Desktop Port of tML-Pocket-Launcher", FontSize = 13, Foreground = _p.Muted }
             }
         });
 
@@ -1474,7 +1490,10 @@ public sealed partial class MainWindow
             "max" => "flagship",
             _ => "ultra"
         };
+        _cfg.EngineEffectsEnabled = true;
+        _patchSettings.EnableMobilePerf = true;
         _cfg.Save();
+        _patchSettings.Save(_cfg.DataRoot);
         _perf = PerfConfigModel.FromEffectsTier(_cfg.EngineEffectsTier);
         _perf.Save(_cfg.DataRoot);
         _statusMessage = $"Applied '{profileId}' performance profile.";

@@ -136,9 +136,9 @@ public sealed partial class MainWindow
             Spacing = 6,
             Children =
             {
-                FilterChip("← Prev", false, () => { if (_workshopPage > 1) { _workshopPage--; _ = QueryWorkshopAsync(); } }),
+                FilterChip("Prev", false, () => { if (_workshopPage > 1) { _workshopPage--; _ = QueryWorkshopAsync(); } }),
                 BadgePill($"Page {_workshopPage}"),
-                FilterChip("Next →", false, () => { _workshopPage++; _ = QueryWorkshopAsync(); })
+                FilterChip("Next", false, () => { _workshopPage++; _ = QueryWorkshopAsync(); })
             }
         };
         Grid.SetColumn(pager, 1);
@@ -220,15 +220,15 @@ public sealed partial class MainWindow
         });
 
         var topOverlay = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(10, 8), VerticalAlignment = VerticalAlignment.Top };
-        topOverlay.Children.Add(DarkPill($"★ {FormatCount(item.VotesUp)}"));
+        topOverlay.Children.Add(DarkIconPill(LauncherIcons.Star, FormatCount(item.VotesUp), LauncherTheme.Brush("#FFD166")));
         var rightBadges = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             Children =
             {
-                DarkPill($"💬 {item.CommentCount}"),
-                DarkPill($"{Math.Max(1, item.PreviewCount)} pics")
+                DarkIconPill(LauncherIcons.Comment, item.CommentCount.ToString(), Brushes.White),
+                DarkIconPill(LauncherIcons.Image, $"{Math.Max(1, item.PreviewCount)} pics", Brushes.White)
             }
         };
         Grid.SetColumn(rightBadges, 2);
@@ -283,20 +283,37 @@ public sealed partial class MainWindow
         return new Border
         {
             Background = _p.Surface,
-            BorderBrush = _p.Edge,
+            BorderBrush = _p.GlassEdgeGradient,
             BorderThickness = new Thickness(_p.BorderWidth),
             CornerRadius = new CornerRadius(ActiveCardRadius),
-            ClipToBounds = true,
-            Child = new StackPanel { Children = { bannerGrid, footer } }
+            BoxShadow = _p.CardShadow,
+            Child = new Border
+            {
+                CornerRadius = new CornerRadius(ActiveCardRadius),
+                ClipToBounds = true,
+                Child = new StackPanel { Children = { bannerGrid, footer } }
+            }
         };
     }
 
-    private static Border DarkPill(string text) => new()
+    private static Border DarkIconPill(string iconKey, string text, IBrush iconBrush) => new()
     {
-        Background = LauncherTheme.Brush("#AA0B1020"),
+        Background = LauncherTheme.Brush("#B80B1020"),
+        BorderBrush = LauncherTheme.Brush("#33FFFFFF"),
+        BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(10),
         Padding = new Thickness(8, 3),
-        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White }
+        Child = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                LauncherIcons.StrokeIcon(iconKey, iconBrush, 12, 1.8),
+                new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center }
+            }
+        }
     };
 
     private static string FormatCount(long n) =>

@@ -111,9 +111,70 @@ public sealed partial class MainWindow
         };
 
         var setupCard = Card(setupList, pad: 18);
-        setupCard.Margin = new Thickness(0, 0, 12, 0);
-        Grid.SetColumn(setupCard, 0);
-        mainGrid.Children.Add(setupCard);
+
+        // Second card under Game setup: Engine, Hardware & Steam Launch Mode (fills dashboard cleanly with useful live controls)
+        var gcInfo = GC.GetGCMemoryInfo();
+        double totalRamGb = gcInfo.TotalAvailableMemoryBytes / (1024.0 * 1024.0 * 1024.0);
+        bool steamUp = IsSteamRunningOnPc();
+        string steamModeLabel = _cfg.LaunchNoSteam
+            ? "Offline (-nosteam)"
+            : steamUp ? "Steam Detected" : "Auto-Offline (Steam closed)";
+
+        var engineHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 0, 0, 10) };
+        engineHeader.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                LauncherIcons.StrokeIcon(LauncherIcons.Cpu, _p.Accent, 18),
+                new TextBlock { Text = "Engine & Session", FontSize = 15, FontWeight = FontWeight.Bold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center }
+            }
+        });
+        var perfPill = BadgePill($"Profile: {_cfg.PerfProfile}", accent: true);
+        Grid.SetColumn(perfPill, 1);
+        engineHeader.Children.Add(perfPill);
+
+        var pillsWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+        void AddStatChip(Control c) { c.Margin = new Thickness(0, 0, 8, 6); pillsWrap.Children.Add(c); }
+        AddStatChip(BadgePill($"{Environment.ProcessorCount} CPU Threads · {totalRamGb:F1} GB RAM"));
+        AddStatChip(BadgePill($"{_mods.Count(m => m.Enabled)} / {_mods.Count} Mods Active"));
+        AddStatChip(BadgePill(_cfg.EngineEffectsEnabled ? $"PerfSuite: ON (Dust {_perf.MaxActiveDustBudget})" : "PerfSuite: OFF"));
+
+        var steamToggleBtn = PillButton(
+            steamModeLabel,
+            LauncherIcons.Steam,
+            false,
+            () =>
+            {
+                _cfg.LaunchNoSteam = !_cfg.LaunchNoSteam;
+                _cfg.Save();
+                _statusMessage = _cfg.LaunchNoSteam
+                    ? "Forced offline mode (-nosteam) enabled."
+                    : "Steam mode enabled (auto-falls back offline if Steam is closed).";
+                RebuildShell();
+            });
+        steamToggleBtn.Margin = new Thickness(0, 4, 0, 0);
+
+        var engineCard = Card(new StackPanel
+        {
+            Spacing = 6,
+            Children = { engineHeader, pillsWrap, steamToggleBtn }
+        }, pad: 16);
+
+        var leftColStack = new Grid
+        {
+            RowDefinitions = new RowDefinitions("*,Auto"),
+            Margin = new Thickness(0, 0, 14, 0)
+        };
+        setupCard.Margin = new Thickness(0, 0, 0, 12);
+        Grid.SetRow(setupCard, 0);
+        leftColStack.Children.Add(setupCard);
+        Grid.SetRow(engineCard, 1);
+        leftColStack.Children.Add(engineCard);
+
+        Grid.SetColumn(leftColStack, 0);
+        mainGrid.Children.Add(leftColStack);
 
         // Right column: Shortcuts header with real "Custom" ShortcutPicker button (HomeDashboard.kt)
         var shortcutsHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 0, 2, 10) };
@@ -510,36 +571,75 @@ public sealed partial class MainWindow
 
     private void AddShortcutTile(Grid grid, int col, int row, string iconPath, string title, string subtitle, Action onClick)
     {
+        var iconMedallion = new Border
+        {
+            Width = 42,
+            Height = 42,
+            CornerRadius = new CornerRadius(12),
+            Background = _p.Selected,
+            BorderBrush = _p.GlassEdgeGradient,
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = LauncherIcons.StrokeIcon(iconPath, _p.Accent, 21)
+        };
+
         var content = new StackPanel
         {
-            Spacing = 8,
+            Spacing = 10,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                LauncherIcons.StrokeIcon(iconPath, _p.Accent, 22),
-                new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = _p.Ink },
-                new TextBlock { Text = subtitle, FontSize = 12, Foreground = _p.Muted }
+                iconMedallion,
+                new StackPanel
+                {
+                    Spacing = 3,
+                    Children =
+                    {
+                        new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                        new TextBlock { Text = subtitle, FontSize = 12, Foreground = _p.Muted, TextWrapping = TextWrapping.Wrap }
+                    }
+                }
+            }
+        };
+
+        var sheenWrapper = new Grid
+        {
+            Children =
+            {
+                new Border { Background = _p.GlassSheenGradient, IsHitTestVisible = false, CornerRadius = new CornerRadius(ActiveCardRadius) },
+                new Border { Padding = new Thickness(18), Child = content }
             }
         };
 
         var btn = new Button
         {
-            Content = content,
+            Content = sheenWrapper,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
             Background = _p.Surface,
-            BorderBrush = _p.Edge,
+            BorderBrush = _p.GlassEdgeGradient,
             BorderThickness = new Thickness(_p.BorderWidth),
             CornerRadius = new CornerRadius(ActiveCardRadius),
-            Padding = new Thickness(16),
+            Padding = new Thickness(0),
             Margin = new Thickness(col == 0 ? 0 : 6, row == 0 ? 0 : 6, col == 1 ? 0 : 6, row == 1 ? 0 : 6)
         };
+        btn.Classes.Add("glass-tile");
         btn.Click += (_, _) => onClick();
-        Grid.SetColumn(btn, col);
-        Grid.SetRow(btn, row);
-        grid.Children.Add(btn);
+
+        var shadowHost = new Border
+        {
+            CornerRadius = new CornerRadius(ActiveCardRadius),
+            BoxShadow = _p.CardShadow,
+            Margin = new Thickness(col == 0 ? 0 : 6, row == 0 ? 0 : 6, col == 1 ? 0 : 6, row == 1 ? 0 : 6),
+            Child = btn
+        };
+        btn.Margin = new Thickness(0);
+
+        Grid.SetColumn(shadowHost, col);
+        Grid.SetRow(shadowHost, row);
+        grid.Children.Add(shadowHost);
     }
 
     // Port of ui_home.rs draw_launch_dock: Terraria assets | Log icon | Instance pill (opens Game Instances!) | Play pill
@@ -635,7 +735,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(launchBtn, 3);
         grid.Children.Add(launchBtn);
 
-        return Card(grid, pad: 12);
+        return Card(grid, pad: 12, elevatedDock: true);
     }
 
     private Control BuildUpdatesTab()
@@ -649,7 +749,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = "tML-Pocket-PC Releases & tModLoader Updates", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = "Installed launcher: v0.7.2 (Code-faithful UI, Steam native fix, TMLP1: Mod Packs, Game Instances)", FontSize = 13, Foreground = _p.Muted },
+                    new TextBlock { Text = "Installed launcher: v0.7.3 (Code-faithful UI, Steam native fix, TMLP1: Mod Packs, Game Instances)", FontSize = 13, Foreground = _p.Muted },
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -688,7 +788,7 @@ public sealed partial class MainWindow
                     Spacing = 10,
                     Children =
                     {
-                        LauncherIcons.StrokeIcon(LauncherIcons.User, _p.Ink, 26),
+                        LauncherIcons.StrokeIcon(LauncherIcons.Steam, _p.Ink, 28),
                         new TextBlock { Text = "Steam", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center }
                     }
                 },
@@ -708,7 +808,7 @@ public sealed partial class MainWindow
                         })
                     }
                 },
-                ColorActionButton("Sign in to Steam", LauncherIcons.User, _p.SteamTint, () =>
+                ColorActionButton("Sign in to Steam", LauncherIcons.Steam, _p.SteamTint, () =>
                 {
                     _steamLoginOpen = !_steamLoginOpen;
                     RebuildShell();
@@ -758,12 +858,12 @@ public sealed partial class MainWindow
                     Spacing = 10,
                     Children =
                     {
-                        BadgePill("GOG"),
+                        LauncherIcons.StrokeIcon(LauncherIcons.Gog, _p.Ink, 28),
                         new TextBlock { Text = "GOG", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center }
                     }
                 },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { BadgePill("DRM-Free") } },
-                ColorActionButton("Sign in to GOG", LauncherIcons.User, _p.GogTint, () =>
+                ColorActionButton("Sign in to GOG", LauncherIcons.Gog, _p.GogTint, () =>
                 {
                     _gogLoginOpen = !_gogLoginOpen;
                     RebuildShell();

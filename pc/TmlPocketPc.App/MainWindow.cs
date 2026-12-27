@@ -97,7 +97,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        Title = "tML-Pocket-PC v0.7.2";
+        Title = "tML-Pocket-PC v0.7.3";
         Width = 1140;
         Height = 730;
         MinWidth = 900;
@@ -260,7 +260,14 @@ public sealed partial class MainWindow : Window
         _activeConsoleBox = null;
         FontFamily = ActiveFontFamily;
 
+        TransparencyLevelHint = _p.SkinId == "liquid"
+            ? new[] { WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Mica, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None }
+            : new[] { WindowTransparencyLevel.None };
+
         var host = new Grid { Background = _p.Bg };
+
+        // Real Flowing Glass & Atmospheric Depth Backdrop (ported from FlowingGlassBackdrop.kt)
+        host.Children.Add(new FlowingGlassBackdropControl(_p));
 
         // Optional background wallpaper (Forest or Custom Image)
         var bgBmp = ResolveBackgroundBitmap();
@@ -297,14 +304,30 @@ public sealed partial class MainWindow : Window
             }
         };
 
+        var railRadius = new CornerRadius(_p.SkinId == "liquid" ? 26 : _p.SkinId == "tml" ? 10 : 18);
+        var railInnerGrid = new Grid
+        {
+            Children =
+            {
+                new Border { Background = _p.GlassSheenGradient, IsHitTestVisible = false },
+                railStack
+            }
+        };
         var railCard = new Border
         {
             Background = _p.Surface,
-            BorderBrush = _p.Edge,
+            BorderBrush = _p.GlassEdgeGradient,
             BorderThickness = new Thickness(_p.BorderWidth),
-            CornerRadius = new CornerRadius(_p.SkinId == "liquid" ? 26 : _p.SkinId == "tml" ? 6 : 18),
-            Margin = new Thickness(_p.SkinId == "liquid" ? 10 : 8, 10, 4, 10),
-            Child = railStack
+            CornerRadius = railRadius,
+            BoxShadow = _p.DockShadow,
+            ClipToBounds = false,
+            Margin = new Thickness(12, 12, 4, 12),
+            Child = new Border
+            {
+                CornerRadius = railRadius,
+                ClipToBounds = true,
+                Child = railInnerGrid
+            }
         };
         Grid.SetColumn(railCard, 0);
         root.Children.Add(railCard);
@@ -479,36 +502,62 @@ public sealed partial class MainWindow : Window
         return new Border
         {
             Background = _p.Surface,
-            BorderBrush = _p.Edge,
+            BorderBrush = _p.GlassEdgeGradient,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(22),
+            BoxShadow = _p.CardShadow,
             Padding = new Thickness(4),
             Child = panel
         };
     }
 
-    private Border Card(Control child, double? pad = null, IBrush? bg = null, IBrush? border = null, double borderThickness = -1)
+    private Border Card(Control child, double? pad = null, IBrush? bg = null, IBrush? border = null, double borderThickness = -1, bool elevatedDock = false)
     {
         double bw = borderThickness > 0 ? borderThickness : _p.BorderWidth;
         var radius = new CornerRadius(ActiveCardRadius);
-        var inner = new Border
+        var padThickness = new Thickness(pad ?? 16);
+
+        var bodyGrid = new Grid
+        {
+            Children =
+            {
+                new Border
+                {
+                    Background = _p.GlassSheenGradient,
+                    IsHitTestVisible = false
+                },
+                new Border
+                {
+                    Padding = padThickness,
+                    Child = child
+                }
+            }
+        };
+
+        var glassSurface = new Border
         {
             Background = bg ?? _p.Surface,
-            BorderBrush = border ?? _p.Edge,
+            BorderBrush = border ?? _p.GlassEdgeGradient,
             BorderThickness = new Thickness(bw),
             CornerRadius = radius,
-            Padding = new Thickness(pad ?? 16),
-            Child = child
+            BoxShadow = elevatedDock ? _p.DockShadow : _p.CardShadow,
+            Child = new Border
+            {
+                CornerRadius = radius,
+                ClipToBounds = true,
+                Child = bodyGrid
+            }
         };
-        if (!_p.HasTmlRim) return inner;
 
-        // HomeDashboard.kt Modifier.tmlRim: 2px bottom rim shadow for classic tModLoader skin
+        if (!_p.HasTmlRim) return glassSurface;
+
+        // HomeDashboard.kt Modifier.tmlRim: subtle bottom depth rim for classic tModLoader Blue skin
         return new Border
         {
-            Background = LauncherTheme.Brush(_p.IsDark ? "#80090E21" : "#3324365C"),
+            Background = LauncherTheme.Brush(_p.IsDark ? "#70060B1E" : "#2624365C"),
             CornerRadius = radius,
             Padding = new Thickness(0, 0, 0, 2),
-            Child = inner
+            Child = glassSurface
         };
     }
 
@@ -592,6 +641,17 @@ public sealed partial class MainWindow : Window
 
     private bool IsTmlReady => !string.IsNullOrWhiteSpace(_cfg.TmodLoaderPath) && File.Exists(_cfg.TmodLoaderPath);
     private bool IsContentReady => !string.IsNullOrWhiteSpace(_cfg.TerrariaContentPath) && Directory.Exists(Path.Combine(_cfg.TerrariaContentPath, "Images"));
+    private static bool IsSteamRunningOnPc()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) return Process.GetProcessesByName("steam").Length > 0;
+            if (OperatingSystem.IsLinux()) return Process.GetProcessesByName("steam").Length > 0 || Process.GetProcessesByName("steamwebhelper").Length > 0;
+        }
+        catch { }
+        return false;
+    }
+
     private bool IsNativePerfReady
     {
         get

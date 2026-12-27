@@ -91,7 +91,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc /DMyAppVersion=0.7.2 pc/installer/tML-Pocket-PC.iss
+          & $iscc /DMyAppVersion=0.7.3 pc/installer/tML-Pocket-PC.iss
           if (-not (Test-Path dist/tML-Pocket-PC-Setup-win-x64.exe)) { throw "Missing Setup EXE" }
 
       - name: Upload Windows Installer EXE
