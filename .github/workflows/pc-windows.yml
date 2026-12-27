@@ -49,10 +49,19 @@ jobs:
           Remove-Item build/game-references/tModCodeAssist*.dll -Force -ErrorAction SilentlyContinue
           Test-Path build/game-references/tModLoader.dll
 
-      - name: Publish TmlPocketPc.Launcher (win-x64)
+      - name: Publish TmlPocketPc.Launcher (CLI Runtime, win-x64)
         shell: pwsh
         run: |
           dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -o dist/tML-Pocket-PC-win-x64
+
+      - name: Publish TmlPocketPc.App (Avalonia GUI, win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj `
             -c Release `
             -r win-x64 `
             --self-contained false `
