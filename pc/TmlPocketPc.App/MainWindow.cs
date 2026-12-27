@@ -253,8 +253,7 @@ public sealed class MainWindow : Window
                 psi.ArgumentList.Add(part);
         }
 
-        _consoleBox.Text = $"[Launcher] Starting {hostExe}...
-";
+        _consoleBox.Text = $"[Launcher] Starting {hostExe}..." + Environment.NewLine;
         _runningProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _runningProcess.OutputDataReceived += (_, e) => { if (e.Data != null) AppendLog(e.Data); };
         _runningProcess.ErrorDataReceived += (_, e) => { if (e.Data != null) AppendLog("[ERR] " + e.Data); };
@@ -288,8 +287,7 @@ public sealed class MainWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            _consoleBox.Text += line + "
-";
+            _consoleBox.Text += line + Environment.NewLine;
             _consoleBox.CaretIndex = _consoleBox.Text.Length;
         });
     }
