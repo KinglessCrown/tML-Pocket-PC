@@ -38,14 +38,14 @@ for (int i = 0; i < args.Length; i++)
 var tmlAssembly = PlatformPaths.FindTmodLoaderAssembly(tmlArg ?? Environment.GetEnvironmentVariable("TML_TMODLOADER_ASSEMBLY"));
 if (tmlAssembly is null)
 {
-    Console.Error.WriteLine("[TmlPocketPc] Could not find tModLoader.dll. Pass --tml "C:\path\to\tModLoader.dll" or install tModLoader via Steam.");
+    Console.Error.WriteLine("[TmlPocketPc] Could not find tModLoader.dll. Pass --tml <path-to-tModLoader.dll> or install tModLoader via Steam.");
     return 1;
 }
 
 var contentRoot = PlatformPaths.FindTerrariaContent(contentArg ?? Environment.GetEnvironmentVariable("TML_ANDROID_CONTENT"));
 if (contentRoot is null)
 {
-    Console.Error.WriteLine("[TmlPocketPc] Could not find Terraria Content/Images. Pass --content "C:\path\to\Terraria\Content".");
+    Console.Error.WriteLine("[TmlPocketPc] Could not find Terraria Content/Images. Pass --content <path-to-Terraria/Content>.");
     return 1;
 }
 
