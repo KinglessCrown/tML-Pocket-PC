@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-windows-x64:
-    name: Build Windows x64 Portable Zip
+    name: Build Self-Contained Windows x64 + Setup EXE
     runs-on: windows-latest
 
     steps:
@@ -49,32 +49,43 @@ jobs:
           Remove-Item build/game-references/tModCodeAssist*.dll -Force -ErrorAction SilentlyContinue
           Test-Path build/game-references/tModLoader.dll
 
-      - name: Publish TmlPocketPc.Launcher (CLI Runtime, win-x64)
+      - name: Publish Self-Contained CLI & GUI (win-x64)
         shell: pwsh
         run: |
           dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
+            -c Release -r win-x64 --self-contained true `
             -o dist/tML-Pocket-PC-win-x64
-
-      - name: Publish TmlPocketPc.App (Avalonia GUI, win-x64)
-        shell: pwsh
-        run: |
           dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
+            -c Release -r win-x64 --self-contained true `
             -o dist/tML-Pocket-PC-win-x64
 
-      - name: Bundle tml_perf_core.dll & MonoMod compatibility libs
+      - name: Bundle tml_perf_core.dll, MonoMod & launcher script
         shell: pwsh
         run: |
           Copy-Item android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll dist/tML-Pocket-PC-win-x64/ -Force
           New-Item -ItemType Directory -Force -Path dist/tML-Pocket-PC-win-x64/monomod | Out-Null
           Copy-Item external/monomod/*.dll dist/tML-Pocket-PC-win-x64/monomod/ -Force
+          Copy-Item pc/README-PC.md dist/tML-Pocket-PC-win-x64/README.md -Force
+          Set-Content -Path dist/tML-Pocket-PC-win-x64/Launch-tML-Pocket-PC.bat -Value "@echo off`r`nstart `"`" `"%~dp0TmlPocketPc.App.exe`""
 
-      - name: Upload Windows x64 Portable Artifact
+      - name: Build Windows Installer (.exe) with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc /DMyAppVersion=0.4.0 pc/installer/tML-Pocket-PC.iss
+          Test-Path dist/tML-Pocket-PC-Setup-win-x64.exe
+
+      - name: Upload Windows Installer EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: tML-Pocket-PC-Setup-win-x64.exe
+          path: dist/tML-Pocket-PC-Setup-win-x64.exe
+          if-no-files-found: error
+
+      - name: Upload Windows x64 Portable Self-Contained Artifact
         uses: actions/upload-artifact@v4
         with:
           name: tML-Pocket-PC-win-x64
