@@ -119,7 +119,7 @@ public sealed class MainWindow : Window
 
     public MainWindow()
     {
-        Title = "tML-Pocket-PC Launcher v0.6.0";
+        Title = "tML-Pocket-PC Launcher v0.6.1";
         Width = 1080;
         Height = 720;
         MinWidth = 860;
@@ -151,7 +151,7 @@ public sealed class MainWindow : Window
         }
         var brandText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         brandText.Children.Add(new TextBlock { Text = "tML-Pocket-PC", FontSize = 15, FontWeight = FontWeight.Bold });
-        brandText.Children.Add(new TextBlock { Text = "v0.6.0 Desktop", FontSize = 11, Opacity = 0.72 });
+        brandText.Children.Add(new TextBlock { Text = "v0.6.1 Desktop", FontSize = 11, Opacity = 0.72 });
         brandRow.Children.Add(brandText);
         sidebarStack.Children.Add(brandRow);
 
@@ -276,8 +276,7 @@ public sealed class MainWindow : Window
 
         var statusCardsGrid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,*,*,*"),
-            ColumnSpacing = 10
+            ColumnDefinitions = new ColumnDefinitions("*,*,*,*")
         };
         AddStatusCard(statusCardsGrid, 0, "tModLoader", _cardTmlStatus, "avares://TmlPocketPc.App/Assets/tmodloader.png");
         AddStatusCard(statusCardsGrid, 1, "Terraria Content", _cardContentStatus, "avares://TmlPocketPc.App/Assets/terraria.png");
@@ -308,7 +307,7 @@ public sealed class MainWindow : Window
             _newProfileBox.Text = "";
             _profileCombo.ItemsSource = ProfileManager.ListProfiles();
             _profileCombo.SelectedItem = created;
-            _statusText.Text = $"Created and switched to profile '{created}'.";
+            if (_statusText != null) _statusText.Text = $"Created and switched to profile '{created}'.";
         };
 
         _tmlBox = new TextBox { Text = _cfg.TmodLoaderPath, Watermark = "Path to tModLoader.dll" };
@@ -654,7 +653,7 @@ public sealed class MainWindow : Window
         savePatchBtn.Click += (_, _) =>
         {
             SaveAllConfig();
-            _modConfigStatus.Text = "Saved userdata/PatchSettings.json.";
+            if (_modConfigStatus != null) _modConfigStatus.Text = "Saved userdata/PatchSettings.json.";
         };
 
         _modConfigCombo = new ComboBox { Width = 320 };
@@ -753,8 +752,7 @@ public sealed class MainWindow : Window
 
         var libGrid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,*"),
-            ColumnSpacing = 12
+            ColumnDefinitions = new ColumnDefinitions("*,*")
         };
         var worldsCard = MakeCard(new StackPanel
         {
@@ -765,6 +763,7 @@ public sealed class MainWindow : Window
                 new ScrollViewer { Content = _worldsListPanel, MaxHeight = 420 }
             }
         });
+        worldsCard.Margin = new Thickness(0, 0, 6, 0);
         Grid.SetColumn(worldsCard, 0);
         libGrid.Children.Add(worldsCard);
 
@@ -777,6 +776,7 @@ public sealed class MainWindow : Window
                 new ScrollViewer { Content = _playersListPanel, MaxHeight = 420 }
             }
         });
+        playersCard.Margin = new Thickness(6, 0, 0, 0);
         Grid.SetColumn(playersCard, 1);
         libGrid.Children.Add(playersCard);
 
@@ -961,6 +961,7 @@ public sealed class MainWindow : Window
             Spacing = 6,
             Children = { header, valueBlock }
         });
+        card.Margin = new Thickness(col == 0 ? 0 : 5, 0, col == 3 ? 0 : 5, 0);
         Grid.SetColumn(card, col);
         grid.Children.Add(card);
     }
@@ -1029,7 +1030,8 @@ public sealed class MainWindow : Window
         _cardContentStatus.Foreground = contentOk ? Brushes.LightGreen : Brushes.Orange;
 
         var nativeName = OperatingSystem.IsWindows() ? "tml_perf_core.dll" : "libtml_perf_core.so";
-        var nativeOk = File.Exists(Path.Combine(AppContext.BaseDirectory, nativeName));
+        var nativeOk = File.Exists(Path.Combine(AppContext.BaseDirectory, "runtime", nativeName))
+                    || File.Exists(Path.Combine(AppContext.BaseDirectory, nativeName));
         _cardPerfCoreStatus.Text = nativeOk ? "Loaded (Native)" : "Managed Fallback";
         _cardPerfCoreStatus.Foreground = nativeOk ? Brushes.LightGreen : Brushes.Gold;
 
@@ -1367,7 +1369,9 @@ public sealed class MainWindow : Window
         if (_runningProcess is { HasExited: false }) return;
         SaveAllConfig();
 
-        var hostExe = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "TmlPocketPc.exe" : "TmlPocketPc");
+        var hostName = OperatingSystem.IsWindows() ? "TmlPocketPc.exe" : "TmlPocketPc";
+        var runtimeCandidate = Path.Combine(AppContext.BaseDirectory, "runtime", hostName);
+        var hostExe = File.Exists(runtimeCandidate) ? runtimeCandidate : Path.Combine(AppContext.BaseDirectory, hostName);
         if (!File.Exists(hostExe))
         {
             _statusText.Text = $"Missing runtime host: {hostExe}";
@@ -1380,7 +1384,7 @@ public sealed class MainWindow : Window
         var psi = new ProcessStartInfo
         {
             FileName = hostExe,
-            WorkingDirectory = AppContext.BaseDirectory,
+            WorkingDirectory = Path.GetDirectoryName(hostExe) ?? AppContext.BaseDirectory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

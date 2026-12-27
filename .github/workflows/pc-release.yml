@@ -29,13 +29,17 @@ jobs:
       - name: Build Rust perf-core (tml_perf_core.dll)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo build --release --manifest-path android/native/perf-rs/crates/perf-core/Cargo.toml --target x86_64-pc-windows-msvc
+          if (-not (Test-Path android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll)) { throw "Missing tml_perf_core.dll" }
 
       - name: Download tModLoader references
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path build/game-references, build/tml-dl | Out-Null
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "tML-Pocket-PC-CI" }
           $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases/latest" -Headers $headers
@@ -45,30 +49,43 @@ jobs:
           Copy-Item build/tml-dl/extracted/*.dll build/game-references/ -Force
           Get-ChildItem build/tml-dl/extracted/Libraries -Recurse -Filter *.dll | Copy-Item -Destination build/game-references/ -Force
           Remove-Item build/game-references/tModCodeAssist*.dll -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path build/game-references/tModLoader.dll)) { throw "Missing tModLoader.dll" }
 
-      - name: Publish Self-Contained CLI & GUI (win-x64)
+      - name: Publish Self-Contained GUI, Runtime & Stores (win-x64)
         shell: pwsh
         run: |
-          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64
+          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64/runtime
           dotnet publish managed/MobileLauncher.Stores/MobileLauncher.Stores.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64/stores
-          Copy-Item android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll dist/tML-Pocket-PC-win-x64/ -Force
-          New-Item -ItemType Directory -Force -Path dist/tML-Pocket-PC-win-x64/monomod | Out-Null
-          Copy-Item external/monomod/*.dll dist/tML-Pocket-PC-win-x64/monomod/ -Force
+          Copy-Item android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll dist/tML-Pocket-PC-win-x64/runtime/ -Force
+          New-Item -ItemType Directory -Force -Path dist/tML-Pocket-PC-win-x64/runtime/monomod | Out-Null
+          Copy-Item external/monomod/*.dll dist/tML-Pocket-PC-win-x64/runtime/monomod/ -Force
           Copy-Item pc/README-PC.md dist/tML-Pocket-PC-win-x64/README.md -Force
           Set-Content -Path dist/tML-Pocket-PC-win-x64/Launch-tML-Pocket-PC.bat -Value "@echo off`r`nstart `"`" `"%~dp0TmlPocketPc.App.exe`""
+          foreach ($f in @(
+            "dist/tML-Pocket-PC-win-x64/TmlPocketPc.App.exe",
+            "dist/tML-Pocket-PC-win-x64/runtime/TmlPocketPc.exe",
+            "dist/tML-Pocket-PC-win-x64/runtime/tml_perf_core.dll",
+            "dist/tML-Pocket-PC-win-x64/stores/MobileLauncher.Stores.exe"
+          )) {
+            if (-not (Test-Path $f)) { throw "Required output missing: $f" }
+          }
           Compress-Archive -Path dist/tML-Pocket-PC-win-x64/* -DestinationPath dist/tML-Pocket-PC-win-x64.zip -Force
 
       - name: Build Windows Setup Installer (.exe)
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.6.0" }
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.6.1" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
           & $iscc "/DMyAppVersion=$ver" pc/installer/tML-Pocket-PC.iss
-          Test-Path dist/tML-Pocket-PC-Setup-win-x64.exe
+          if (-not (Test-Path dist/tML-Pocket-PC-Setup-win-x64.exe)) { throw "Missing Setup EXE" }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -109,18 +126,19 @@ jobs:
           find build/tml-dl/extracted/Libraries -name '*.dll' -exec cp -f {} build/game-references/ \;
           rm -f build/game-references/tModCodeAssist*.dll
 
-      - name: Publish Self-Contained CLI & GUI (linux-x64)
+      - name: Publish Self-Contained GUI, Runtime & Stores (linux-x64)
         run: |
-          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r linux-x64 --self-contained true -o dist/tML-Pocket-PC-linux-x64
           dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj -c Release -r linux-x64 --self-contained true -o dist/tML-Pocket-PC-linux-x64
-          cp -f android/native/perf-rs/target/x86_64-unknown-linux-gnu/release/libtml_perf_core.so dist/tML-Pocket-PC-linux-x64/
-          mkdir -p dist/tML-Pocket-PC-linux-x64/monomod
-          cp -f external/monomod/*.dll dist/tML-Pocket-PC-linux-x64/monomod/
+          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r linux-x64 --self-contained true -o dist/tML-Pocket-PC-linux-x64/runtime
+          dotnet publish managed/MobileLauncher.Stores/MobileLauncher.Stores.csproj -c Release -r linux-x64 --self-contained true -o dist/tML-Pocket-PC-linux-x64/stores
+          cp -f android/native/perf-rs/target/x86_64-unknown-linux-gnu/release/libtml_perf_core.so dist/tML-Pocket-PC-linux-x64/runtime/
+          mkdir -p dist/tML-Pocket-PC-linux-x64/runtime/monomod
+          cp -f external/monomod/*.dll dist/tML-Pocket-PC-linux-x64/runtime/monomod/
           cp -f pc/README-PC.md dist/tML-Pocket-PC-linux-x64/README.md
           cp -f pc/TmlPocketPc.App/Assets/app.png dist/tML-Pocket-PC-linux-x64/app.png
           printf '#!/usr/bin/env bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexec "$DIR/TmlPocketPc.App" "$@"\n' > dist/tML-Pocket-PC-linux-x64/launch.sh
           printf '[Desktop Entry]\nType=Application\nName=tML-Pocket-PC\nComment=Multicore tModLoader Desktop Launcher\nExec=sh -c "$(dirname %%k)/launch.sh"\nIcon=app.png\nCategories=Game;\nTerminal=false\n' > dist/tML-Pocket-PC-linux-x64/tML-Pocket-PC.desktop
-          chmod +x dist/tML-Pocket-PC-linux-x64/launch.sh dist/tML-Pocket-PC-linux-x64/TmlPocketPc dist/tML-Pocket-PC-linux-x64/TmlPocketPc.App
+          chmod +x dist/tML-Pocket-PC-linux-x64/launch.sh dist/tML-Pocket-PC-linux-x64/TmlPocketPc.App dist/tML-Pocket-PC-linux-x64/runtime/TmlPocketPc dist/tML-Pocket-PC-linux-x64/stores/MobileLauncher.Stores
           tar -czf dist/tML-Pocket-PC-linux-x64.tar.gz -C dist tML-Pocket-PC-linux-x64
 
       - uses: actions/upload-artifact@v4

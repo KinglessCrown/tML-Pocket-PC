@@ -33,14 +33,17 @@ jobs:
       - name: Build Rust perf-core (tml_perf_core.dll)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo build --release --manifest-path android/native/perf-rs/crates/perf-core/Cargo.toml --target x86_64-pc-windows-msvc
-          Test-Path android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll
+          if (-not (Test-Path android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll)) { throw "Missing tml_perf_core.dll" }
 
       - name: Download tModLoader release for compile-time game references
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path build/game-references, build/tml-dl | Out-Null
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "tML-Pocket-PC-CI" }
           $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases/latest" -Headers $headers
@@ -50,39 +53,46 @@ jobs:
           Copy-Item build/tml-dl/extracted/*.dll build/game-references/ -Force
           Get-ChildItem build/tml-dl/extracted/Libraries -Recurse -Filter *.dll | Copy-Item -Destination build/game-references/ -Force
           Remove-Item build/game-references/tModCodeAssist*.dll -Force -ErrorAction SilentlyContinue
-          Test-Path build/game-references/tModLoader.dll
+          if (-not (Test-Path build/game-references/tModLoader.dll)) { throw "Missing tModLoader.dll" }
 
-      - name: Publish Self-Contained CLI & GUI (win-x64)
+      - name: Publish Self-Contained GUI, Runtime & Stores (win-x64)
         shell: pwsh
         run: |
-          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -o dist/tML-Pocket-PC-win-x64
-          dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -o dist/tML-Pocket-PC-win-x64
-          dotnet publish managed/MobileLauncher.Stores/MobileLauncher.Stores.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -o dist/tML-Pocket-PC-win-x64/stores
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64
+          dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64/runtime
+          dotnet publish managed/MobileLauncher.Stores/MobileLauncher.Stores.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64/stores
 
-      - name: Bundle tml_perf_core.dll, MonoMod & launcher script
+      - name: Bundle tml_perf_core.dll, MonoMod & verify binaries
         shell: pwsh
         run: |
-          Copy-Item android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll dist/tML-Pocket-PC-win-x64/ -Force
-          New-Item -ItemType Directory -Force -Path dist/tML-Pocket-PC-win-x64/monomod | Out-Null
-          Copy-Item external/monomod/*.dll dist/tML-Pocket-PC-win-x64/monomod/ -Force
+          $ErrorActionPreference = "Stop"
+          Copy-Item android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll dist/tML-Pocket-PC-win-x64/runtime/ -Force
+          New-Item -ItemType Directory -Force -Path dist/tML-Pocket-PC-win-x64/runtime/monomod | Out-Null
+          Copy-Item external/monomod/*.dll dist/tML-Pocket-PC-win-x64/runtime/monomod/ -Force
           Copy-Item pc/README-PC.md dist/tML-Pocket-PC-win-x64/README.md -Force
           Set-Content -Path dist/tML-Pocket-PC-win-x64/Launch-tML-Pocket-PC.bat -Value "@echo off`r`nstart `"`" `"%~dp0TmlPocketPc.App.exe`""
+          foreach ($f in @(
+            "dist/tML-Pocket-PC-win-x64/TmlPocketPc.App.exe",
+            "dist/tML-Pocket-PC-win-x64/runtime/TmlPocketPc.exe",
+            "dist/tML-Pocket-PC-win-x64/runtime/tml_perf_core.dll",
+            "dist/tML-Pocket-PC-win-x64/stores/MobileLauncher.Stores.exe"
+          )) {
+            if (-not (Test-Path $f)) { throw "Required output missing: $f" }
+          }
 
       - name: Build Windows Installer (.exe) with Inno Setup
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc /DMyAppVersion=0.6.0 pc/installer/tML-Pocket-PC.iss
-          Test-Path dist/tML-Pocket-PC-Setup-win-x64.exe
+          & $iscc /DMyAppVersion=0.6.1 pc/installer/tML-Pocket-PC.iss
+          if (-not (Test-Path dist/tML-Pocket-PC-Setup-win-x64.exe)) { throw "Missing Setup EXE" }
 
       - name: Upload Windows Installer EXE
         uses: actions/upload-artifact@v4
