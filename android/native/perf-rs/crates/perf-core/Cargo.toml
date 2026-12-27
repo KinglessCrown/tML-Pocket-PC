@@ -5,4 +5,4 @@ edition = "2021"
 
 [lib]
 name = "tml_perf_core"
-crate-type = ["staticlib", "rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
