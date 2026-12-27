@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Media;
 
 namespace TmlPocketPc.App;
