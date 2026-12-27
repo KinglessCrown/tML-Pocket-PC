@@ -46,6 +46,7 @@ jobs:
           Expand-Archive -Path build/tml-dl/tModLoader.zip -DestinationPath build/tml-dl/extracted -Force
           Copy-Item build/tml-dl/extracted/*.dll build/game-references/ -Force
           Get-ChildItem build/tml-dl/extracted/Libraries -Recurse -Filter *.dll | Copy-Item -Destination build/game-references/ -Force
+          Remove-Item build/game-references/tModCodeAssist*.dll -Force -ErrorAction SilentlyContinue
           Test-Path build/game-references/tModLoader.dll
 
       - name: Publish TmlPocketPc.Launcher (win-x64)
