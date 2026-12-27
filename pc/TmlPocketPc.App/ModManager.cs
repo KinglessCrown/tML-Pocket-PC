@@ -5,6 +5,12 @@ namespace TmlPocketPc.App;
 public sealed class ModEntry
 {
     public string Name { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string Author { get; set; } = "";
+    public string Version { get; set; } = "";
+    public string Side { get; set; } = "Both";
+    public List<string> Dependencies { get; set; } = new();
+    public byte[]? IconPngBytes { get; set; }
     public string FilePath { get; set; } = "";
     public long SizeBytes { get; set; }
     public bool Enabled { get; set; }
@@ -42,14 +48,23 @@ public static class ModManager
         var result = new List<ModEntry>();
         foreach (var file in Directory.GetFiles(modsDir, "*.tmod").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
-            var name = Path.GetFileNameWithoutExtension(file);
-            var info = new FileInfo(file);
+            var fallbackName = Path.GetFileNameWithoutExtension(file);
+            var fileInfo = new FileInfo(file);
+            var meta = TmodMetadataReader.TryRead(file);
+            var internalName = !string.IsNullOrWhiteSpace(meta?.InternalName) ? meta!.InternalName : fallbackName;
+
             result.Add(new ModEntry
             {
-                Name = name,
+                Name = internalName,
+                DisplayName = !string.IsNullOrWhiteSpace(meta?.DisplayName) ? meta!.DisplayName : internalName,
+                Author = meta?.Author ?? "",
+                Version = meta?.Version ?? "",
+                Side = meta?.Side ?? "Both",
+                Dependencies = meta?.Dependencies ?? new List<string>(),
+                IconPngBytes = meta?.IconPngBytes,
                 FilePath = file,
-                SizeBytes = info.Length,
-                Enabled = enabledSet.Contains(name)
+                SizeBytes = fileInfo.Length,
+                Enabled = enabledSet.Contains(internalName) || enabledSet.Contains(fallbackName)
             });
         }
         return result;
@@ -60,6 +75,15 @@ public static class ModManager
         var modsDir = GetModsDir(dataRoot);
         Directory.CreateDirectory(modsDir);
         var enabled = mods.Where(m => m.Enabled).Select(m => m.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        File.WriteAllText(GetEnabledJsonPath(dataRoot), JsonSerializer.Serialize(enabled, JsonOpts));
+    }
+
+    public static void ApplyEnabledList(string dataRoot, IEnumerable<string> modIds)
+    {
+        var modsDir = GetModsDir(dataRoot);
+        Directory.CreateDirectory(modsDir);
+        var enabled = modIds.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
         File.WriteAllText(GetEnabledJsonPath(dataRoot), JsonSerializer.Serialize(enabled, JsonOpts));
     }
 }

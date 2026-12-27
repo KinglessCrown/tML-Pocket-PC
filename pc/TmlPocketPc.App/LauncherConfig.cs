@@ -46,6 +46,10 @@ public sealed class LauncherConfig
     public int BackgroundOpacity { get; set; } = 28; // 5..70
     public string CornerStyle { get; set; } = "standard"; // compact, standard, rounded
 
+    // Home Shortcuts (HomeDashboard.kt ShortcutPicker — 4 chosen quick tools) & Manage View
+    public List<string> QuickTools { get; set; } = new() { "mods", "browse", "packs", "storage" };
+    public bool CompactModView { get; set; } = false;
+
     // Controls & Launch Options (Desktop-adapted)
     public bool KeyboardUseScancodes { get; set; } = false;
     public int MaxGamepads { get; set; } = 4; // 4 or 8
@@ -96,6 +100,8 @@ public sealed class LauncherConfig
         if (string.IsNullOrWhiteSpace(cfg.BackgroundStyle)) cfg.BackgroundStyle = "solid";
         if (string.IsNullOrWhiteSpace(cfg.LauncherFont)) cfg.LauncherFont = "system";
         if (string.IsNullOrWhiteSpace(cfg.CornerStyle)) cfg.CornerStyle = "standard";
+        if (cfg.QuickTools is not { Count: 4 })
+            cfg.QuickTools = new List<string> { "mods", "browse", "packs", "storage" };
         if (string.IsNullOrWhiteSpace(cfg.TmodLoaderPath)) cfg.TmodLoaderPath = DetectTmodLoader() ?? "";
         if (string.IsNullOrWhiteSpace(cfg.TerrariaContentPath)) cfg.TerrariaContentPath = DetectTerrariaContent() ?? "";
         return cfg;
@@ -116,6 +122,18 @@ public sealed class LauncherConfig
 
     public string EffectiveGc() => PerfProfile == "custom" ? PerfCustomGc : PerfProfile;
     public string EffectiveThermal() => PerfProfile == "custom" ? PerfCustomThermal : PerfProfile;
+
+    /// <summary>Port of CustomProfileAction.kt: freezes the other effective dimensions when switching from a preset to custom.</summary>
+    public void ApplyCustomDimension(string dimension, string value)
+    {
+        var cpu = dimension == "cpu" ? value : EffectiveCpu();
+        var gc = dimension == "gc" ? value : EffectiveGc();
+        var thermal = dimension == "thermal" ? value : EffectiveThermal();
+        PerfProfile = "custom";
+        PerfCustomCpu = cpu;
+        PerfCustomGc = gc;
+        PerfCustomThermal = thermal;
+    }
 
     public static string? DetectTmodLoader()
     {

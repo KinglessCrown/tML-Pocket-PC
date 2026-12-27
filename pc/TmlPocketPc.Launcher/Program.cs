@@ -135,23 +135,7 @@ static int RunLauncher(string[] args, ref DesktopAssemblyResolver? activeResolve
     if (Directory.Exists(monoModDir))
         Environment.SetEnvironmentVariable("MONOMOD_PATH", monoModDir);
 
-    activeResolver = new DesktopAssemblyResolver(tmlDir, Directory.Exists(monoModDir) ? monoModDir : null);
-
-    AssemblyLoadContext.Default.ResolvingUnmanagedDll += (_, unmanagedDllName) =>
-    {
-        if (unmanagedDllName == "main" && perfCoreHandle != IntPtr.Zero)
-            return perfCoreHandle;
-
-        if (Directory.Exists(nativeSubDir))
-        {
-            foreach (var candidate in EnumerateNativeCandidates(nativeSubDir, unmanagedDllName))
-            {
-                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var h))
-                    return h;
-            }
-        }
-        return IntPtr.Zero;
-    };
+    activeResolver = new DesktopAssemblyResolver(tmlDir, Directory.Exists(monoModDir) ? monoModDir : null, perfCoreHandle);
 
     Console.WriteLine($"[TmlPocketPc] tModLoader: {tmlAssemblyPath}");
     Console.WriteLine($"[TmlPocketPc] Content:    {contentRoot}");

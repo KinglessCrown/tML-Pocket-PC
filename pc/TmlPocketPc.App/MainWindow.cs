@@ -30,6 +30,21 @@ public sealed partial class MainWindow : Window
     private bool _perfDetailsExpanded = false;
     private bool _perfCustomExpanded = false;
     private bool _effectsCustomExpanded = false;
+    private bool _shortcutPickerOpen = false;
+    private List<string> _shortcutDraft = new();
+    private string _manageSortMode = "name"; // name, size, enabled
+    private bool _workshopFiltersOpen = false;
+    private string _workshopVersion = "1.4.4";
+    private string _workshopCategory = "";
+    private uint _workshopPage = 1;
+    private uint _workshopTotal = 0;
+    private string _modPackNameDraft = "";
+    private string _modPackCodeDraft = "";
+    private string _modPackShareOutput = "";
+    private readonly Dictionary<string, Bitmap> _modIconCache = new(StringComparer.OrdinalIgnoreCase);
+    private string _activeInstanceId = ProfileManager.DefaultId;
+    private string _renameInstanceId = "";
+    private string _renameInstanceDraft = "";
 
     // Manage filters
     private string _manageFilter = "all"; // all, enabled, disabled
@@ -82,7 +97,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        Title = "tML-Pocket-PC v0.7.1";
+        Title = "tML-Pocket-PC v0.7.2";
         Width = 1140;
         Height = 730;
         MinWidth = 900;
@@ -101,6 +116,10 @@ public sealed partial class MainWindow : Window
 
         TryLoadWindowIcon();
         SyncApplicationThemeVariant();
+        var activeInst = ProfileManager.GetActiveInstance();
+        _activeInstanceId = activeInst.Id;
+        _activeProfile = activeInst.Name;
+        _cfg.DataRoot = ProfileManager.GetInstanceDataRoot(activeInst.Id);
         ReloadProfileData();
         RebuildShell();
 
@@ -122,8 +141,8 @@ public sealed partial class MainWindow : Window
 
     private double ActiveCardRadius => _cfg.CornerStyle switch
     {
-        "compact" => 8,
-        "rounded" => 20,
+        "compact" => 6,
+        "rounded" => 22,
         _ => _p.CardRadius
     };
 
@@ -199,13 +218,16 @@ public sealed partial class MainWindow : Window
         _mods = ModManager.LoadMods(_cfg.DataRoot);
     }
 
-    private void SwitchProfile(string profileName)
+    private void SwitchInstance(string instanceId)
     {
-        _activeProfile = profileName;
-        _cfg.DataRoot = ProfileManager.GetProfileDataRoot(profileName);
+        ProfileManager.SetActive(instanceId);
+        var active = ProfileManager.GetActiveInstance();
+        _activeInstanceId = active.Id;
+        _activeProfile = active.Name;
+        _cfg.DataRoot = ProfileManager.GetInstanceDataRoot(active.Id);
         _cfg.Save();
         ReloadProfileData();
-        _statusMessage = $"Switched to profile '{profileName}'";
+        _statusMessage = $"Switched to instance '{active.Name}'";
         RebuildShell();
     }
 
@@ -258,45 +280,31 @@ public sealed partial class MainWindow : Window
             ColumnDefinitions = new ColumnDefinitions("84,*")
         };
 
-        // 1. Left Floating Icon Rail
-        var railDock = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 10) };
-
-        var topIcons = new StackPanel
+        // 1. Left Vertical Rail (from ui_home.rs draw_rail: 6 centered slots, skin-accurate radius)
+        var railStack = new StackPanel
         {
-            Spacing = 10,
+            Spacing = 14,
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
                 RailButton("home", LauncherIcons.Home, "Home"),
                 RailButton("games", LauncherIcons.Game, "Games"),
                 RailButton("mods", LauncherIcons.Mod, "Mods & Workshop"),
                 RailButton("manage", LauncherIcons.Wrench, "Manage"),
-                RailButton("tools", LauncherIcons.Sliders, "Benchmarks, Patches & Console")
-            }
-        };
-        DockPanel.SetDock(topIcons, Dock.Top);
-        railDock.Children.Add(topIcons);
-
-        var bottomIcons = new StackPanel
-        {
-            Spacing = 10,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Children =
-            {
+                RailButton("tools", LauncherIcons.Sliders, "Benchmarks, Patches & Console"),
                 RailButton("settings", LauncherIcons.Settings, "Settings")
             }
         };
-        DockPanel.SetDock(bottomIcons, Dock.Bottom);
-        railDock.Children.Add(bottomIcons);
 
         var railCard = new Border
         {
             Background = _p.Surface,
             BorderBrush = _p.Edge,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(18),
-            Margin = new Thickness(10, 10, 4, 10),
-            Child = railDock
+            BorderThickness = new Thickness(_p.BorderWidth),
+            CornerRadius = new CornerRadius(_p.SkinId == "liquid" ? 26 : _p.SkinId == "tml" ? 6 : 18),
+            Margin = new Thickness(_p.SkinId == "liquid" ? 10 : 8, 10, 4, 10),
+            Child = railStack
         };
         Grid.SetColumn(railCard, 0);
         root.Children.Add(railCard);
@@ -318,6 +326,7 @@ public sealed partial class MainWindow : Window
             body = _navRoute switch
             {
                 "home" => BuildHomePage(),
+                "instances" => BuildInstancesPage(),
                 "games" => BuildGamesPage(),
                 "mods" => BuildModsPage(),
                 "manage" => BuildManagePage(),
@@ -377,6 +386,7 @@ public sealed partial class MainWindow : Window
         var titleText = _navRoute switch
         {
             "home" => "Home",
+            "instances" => "Game instances",
             "games" => "Games",
             "mods" => "Mods",
             "manage" => "Manage",
@@ -477,16 +487,28 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private Border Card(Control child, double? pad = null, IBrush? bg = null, IBrush? border = null, double borderThickness = 1)
+    private Border Card(Control child, double? pad = null, IBrush? bg = null, IBrush? border = null, double borderThickness = -1)
     {
-        return new Border
+        double bw = borderThickness > 0 ? borderThickness : _p.BorderWidth;
+        var radius = new CornerRadius(ActiveCardRadius);
+        var inner = new Border
         {
             Background = bg ?? _p.Surface,
             BorderBrush = border ?? _p.Edge,
-            BorderThickness = new Thickness(borderThickness),
-            CornerRadius = new CornerRadius(ActiveCardRadius),
+            BorderThickness = new Thickness(bw),
+            CornerRadius = radius,
             Padding = new Thickness(pad ?? 16),
             Child = child
+        };
+        if (!_p.HasTmlRim) return inner;
+
+        // HomeDashboard.kt Modifier.tmlRim: 2px bottom rim shadow for classic tModLoader skin
+        return new Border
+        {
+            Background = LauncherTheme.Brush(_p.IsDark ? "#80090E21" : "#3324365C"),
+            CornerRadius = radius,
+            Padding = new Thickness(0, 0, 0, 2),
+            Child = inner
         };
     }
 

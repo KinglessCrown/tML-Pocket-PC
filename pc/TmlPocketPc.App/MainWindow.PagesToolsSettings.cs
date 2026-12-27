@@ -526,14 +526,13 @@ public sealed partial class MainWindow
             perfCardStack.Children.Add(DividerLine());
             perfCardStack.Children.Add(ChipsGroup("CPU Scheduling & Priority", "Controls Windows/Linux process priority class for the game host.",
                 [("balanced", "System default"), ("high", "Above Normal"), ("max", "High Priority"), ("ultra", "Extreme Boost")],
-                effCpu, v => { _cfg.PerfProfile = "custom"; _cfg.PerfCustomCpu = v; _cfg.Save(); RebuildShell(); }));
+                effCpu, v => { _cfg.ApplyCustomDimension("cpu", v); _cfg.Save(); RebuildShell(); }));
 
             perfCardStack.Children.Add(ChipsGroup(".NET GC Budget", "Adjusts CoreCLR managed-heap low-latency and Gen0 policy.",
                 [("power-saving", "Gentle compaction"), ("balanced", "Low latency"), ("high", "Large Gen0"), ("max", "Maximum Gen0"), ("ultra", "Extreme Gen0")],
                 effGc, v =>
                 {
-                    _cfg.PerfProfile = "custom";
-                    _cfg.PerfCustomGc = v;
+                    _cfg.ApplyCustomDimension("gc", v);
                     _perf.GcSustainedLowLatency = v != "power-saving";
                     _cfg.Save(); _perf.Save(_cfg.DataRoot);
                     RebuildShell();
@@ -1361,7 +1360,7 @@ public sealed partial class MainWindow
             Children =
             {
                 new TextBlock { Text = "tML-Pocket-PC", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                new TextBlock { Text = "Version 0.7.1 · Desktop Port of tML-Pocket-Launcher", FontSize = 13, Foreground = _p.Muted }
+                new TextBlock { Text = "Version 0.7.2 · Desktop Port of tML-Pocket-Launcher", FontSize = 13, Foreground = _p.Muted }
             }
         });
 

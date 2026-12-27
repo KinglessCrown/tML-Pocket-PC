@@ -12,7 +12,7 @@ namespace TmlPocketPc.App;
 public sealed partial class MainWindow
 {
     // ==================================================================
-    // MODS / STEAM WORKSHOP PAGE (Matches mobile screenshot 62448.jpg)
+    // MODS / STEAM WORKSHOP PAGE (ui_store.rs build_workshop: Filters + Pagination)
     // ==================================================================
     private Control BuildModsPage()
     {
@@ -24,7 +24,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = "Resource Packs", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = "Drop Terraria Resource Packs into your profile's ResourcePacks folder to load custom textures and audio.", FontSize = 13, Foreground = _p.Muted },
+                    new TextBlock { Text = "Drop Terraria Resource Packs into your instance's ResourcePacks folder to load custom textures and audio.", FontSize = 13, Foreground = _p.Muted },
                     PillButton("Open ResourcePacks Folder", LauncherIcons.Folder, true, () => OpenFolder(Path.Combine(_cfg.DataRoot, "ResourcePacks")))
                 }
             }, pad: 18);
@@ -38,7 +38,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = "Develop Mods", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = "Mod source projects for this profile live in ModSources. Compile in-game or via dotnet tModLoader.dll.", FontSize = 13, Foreground = _p.Muted },
+                    new TextBlock { Text = "Mod source projects for this instance live in ModSources.", FontSize = 13, Foreground = _p.Muted },
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -55,54 +55,97 @@ public sealed partial class MainWindow
 
         var dock = new DockPanel { LastChildFill = true };
 
-        // Top Search + Sort/Filters bar (matches screenshot 62448.jpg)
-        var searchGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(0, 0, 0, 10) };
+        // Header Panel matching ui_store.rs: Search + Filters button + collapsible filter chips
+        var searchGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
 
         var searchBox = StyledTextBox(_workshopQuery, "Search by name or Workshop item ID (e.g. Calamity, 2824688072)...");
         searchBox.TextChanged += (_, _) => _workshopQuery = searchBox.Text ?? "";
         searchBox.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Enter)
+            {
+                _workshopPage = 1;
                 _ = SearchOrInstallWorkshopAsync();
+            }
         };
         Grid.SetColumn(searchBox, 0);
         searchGrid.Children.Add(searchBox);
 
-        var sortCombo = new ComboBox
+        var filterBtn = PillButton("Filters", LauncherIcons.Sliders, _workshopFiltersOpen, () =>
         {
-            ItemsSource = new[] { "popular", "subscriptions", "highestRated", "newest", "updated" },
-            SelectedItem = _workshopSort,
-            Width = 140,
-            Background = _p.SurfaceAlt,
-            Foreground = _p.Ink,
-            BorderBrush = _p.Edge,
-            CornerRadius = new CornerRadius(12),
-            Margin = new Thickness(8, 0, 8, 0)
-        };
-        sortCombo.SelectionChanged += (_, _) =>
-        {
-            if (sortCombo.SelectedItem is string s && s != _workshopSort)
-            {
-                _workshopSort = s;
-                _ = QueryWorkshopAsync();
-            }
-        };
-        Grid.SetColumn(sortCombo, 1);
-        searchGrid.Children.Add(sortCombo);
+            _workshopFiltersOpen = !_workshopFiltersOpen;
+            RebuildShell();
+        });
+        filterBtn.Margin = new Thickness(8, 0);
+        Grid.SetColumn(filterBtn, 1);
+        searchGrid.Children.Add(filterBtn);
 
-        var searchBtn = PillButton(_workshopLoading ? "Loading..." : "Search / Install", LauncherIcons.Search, true, () => _ = SearchOrInstallWorkshopAsync());
+        var searchBtn = PillButton(_workshopLoading ? "Loading..." : "Search / Install", LauncherIcons.Search, true, () =>
+        {
+            _workshopPage = 1;
+            _ = SearchOrInstallWorkshopAsync();
+        });
         Grid.SetColumn(searchBtn, 2);
         searchGrid.Children.Add(searchBtn);
 
-        var topBarCard = Card(new StackPanel
+        var hdrStack = new StackPanel { Spacing = 8, Children = { searchGrid } };
+
+        if (_workshopFiltersOpen)
         {
+            var filtersWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            void AddChip(string label, bool active, Action onClick)
+            {
+                var c = FilterChip(label, active, onClick);
+                c.Margin = new Thickness(0, 0, 6, 6);
+                filtersWrap.Children.Add(c);
+            }
+
+            foreach (var (k, lbl) in new[] { ("popular", "Popular"), ("subscriptions", "Most Subscribed"), ("highestRated", "Top Rated"), ("newest", "Newest"), ("updated", "Recently Updated") })
+            {
+                var sortKey = k;
+                AddChip(lbl, _workshopSort == sortKey, () => { _workshopSort = sortKey; _workshopPage = 1; _ = QueryWorkshopAsync(); });
+            }
+            foreach (var ver in new[] { "1.4.4", "1.4.3", "1.3" })
+            {
+                var v = ver;
+                AddChip($"tML {v}", _workshopVersion == v, () => { _workshopVersion = v; _workshopPage = 1; _ = QueryWorkshopAsync(); });
+            }
+            foreach (var cat in new[] { "", "New Content", "Utilities", "Quality of Life", "Gameplay Tweaks", "Audio Tweaks", "Visual Tweaks", "Library" })
+            {
+                var c = cat;
+                AddChip(string.IsNullOrEmpty(c) ? "All Categories" : c, _workshopCategory == c, () => { _workshopCategory = c; _workshopPage = 1; _ = QueryWorkshopAsync(); });
+            }
+            AddChip("Reset", false, () =>
+            {
+                _workshopSort = "popular";
+                _workshopVersion = "1.4.4";
+                _workshopCategory = "";
+                _workshopQuery = "";
+                _workshopPage = 1;
+                _ = QueryWorkshopAsync();
+            });
+            hdrStack.Children.Add(filtersWrap);
+        }
+
+        // Status + Pagination row
+        var statusRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        statusRow.Children.Add(new TextBlock { Text = _workshopStatus, FontSize = 12, Foreground = _p.Muted, VerticalAlignment = VerticalAlignment.Center });
+        var pager = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
             Spacing = 6,
             Children =
             {
-                searchGrid,
-                new TextBlock { Text = _workshopStatus, FontSize = 12, Foreground = _p.Muted }
+                FilterChip("← Prev", false, () => { if (_workshopPage > 1) { _workshopPage--; _ = QueryWorkshopAsync(); } }),
+                BadgePill($"Page {_workshopPage}"),
+                FilterChip("Next →", false, () => { _workshopPage++; _ = QueryWorkshopAsync(); })
             }
-        }, pad: 12);
+        };
+        Grid.SetColumn(pager, 1);
+        statusRow.Children.Add(pager);
+        hdrStack.Children.Add(statusRow);
+
+        var topBarCard = Card(hdrStack, pad: 12);
         topBarCard.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(topBarCard, Dock.Top);
         dock.Children.Add(topBarCard);
@@ -155,7 +198,6 @@ public sealed partial class MainWindow
 
     private Border BuildWorkshopCard(WorkshopCardData item)
     {
-        // Top banner area (132px height) with darkened gradient overlay, stars, comments/pics pills, and mod icon + title
         var bannerGrid = new Grid { Height = 132, Background = _p.SurfaceAlt };
 
         var bannerImg = new Image { Stretch = Stretch.UniformToFill, Opacity = 0.55 };
@@ -163,7 +205,6 @@ public sealed partial class MainWindow
             LoadRemoteBitmapInto(item.BannerUrl, bannerImg);
         bannerGrid.Children.Add(bannerImg);
 
-        // Gradient scrim for legible text over any mod banner
         bannerGrid.Children.Add(new Border
         {
             Background = new LinearGradientBrush
@@ -178,7 +219,6 @@ public sealed partial class MainWindow
             }
         });
 
-        // Top badges row: ★ votes on left, comments + pics on right
         var topOverlay = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(10, 8), VerticalAlignment = VerticalAlignment.Top };
         topOverlay.Children.Add(DarkPill($"★ {FormatCount(item.VotesUp)}"));
         var rightBadges = new StackPanel
@@ -195,7 +235,6 @@ public sealed partial class MainWindow
         topOverlay.Children.Add(rightBadges);
         bannerGrid.Children.Add(topOverlay);
 
-        // Bottom overlay: square mod preview icon + Title + tags
         var bottomOverlay = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -225,53 +264,30 @@ public sealed partial class MainWindow
             Spacing = 2,
             Children =
             {
-                new TextBlock
-                {
-                    Text = item.Title,
-                    FontSize = 15,
-                    FontWeight = FontWeight.Bold,
-                    Foreground = Brushes.White,
-                    MaxWidth = 280,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                },
-                new TextBlock
-                {
-                    Text = string.IsNullOrWhiteSpace(item.TagsText) ? item.Author : item.TagsText,
-                    FontSize = 11,
-                    Foreground = LauncherTheme.Brush("#D7E2FF"),
-                    MaxWidth = 280,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                }
+                new TextBlock { Text = item.Title, FontSize = 15, FontWeight = FontWeight.Bold, Foreground = Brushes.White, MaxWidth = 280, TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = string.IsNullOrWhiteSpace(item.TagsText) ? item.Author : item.TagsText, FontSize = 11, Foreground = LauncherTheme.Brush("#D7E2FF"), MaxWidth = 280, TextTrimming = TextTrimming.CharacterEllipsis }
             }
         });
         bannerGrid.Children.Add(bottomOverlay);
 
-        // Footer bar: "40.5k subs · Client" + bright Download pill button
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(12, 10) };
         var subText = string.IsNullOrWhiteSpace(item.ModSide)
             ? $"{FormatCount(item.Subscriptions)} subs"
             : $"{FormatCount(item.Subscriptions)} subs · {item.ModSide}";
-        footer.Children.Add(new TextBlock
-        {
-            Text = subText,
-            FontSize = 12,
-            Foreground = _p.Muted,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+        footer.Children.Add(new TextBlock { Text = subText, FontSize = 12, Foreground = _p.Muted, VerticalAlignment = VerticalAlignment.Center });
 
         var dlBtn = PillButton("Download", null, true, () => _ = DownloadWorkshopItemAsync(item.Id, item.Title));
         Grid.SetColumn(dlBtn, 1);
         footer.Children.Add(dlBtn);
 
-        var cardStack = new StackPanel { Children = { bannerGrid, footer } };
         return new Border
         {
             Background = _p.Surface,
             BorderBrush = _p.Edge,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(_p.CardRadius),
+            BorderThickness = new Thickness(_p.BorderWidth),
+            CornerRadius = new CornerRadius(ActiveCardRadius),
             ClipToBounds = true,
-            Child = cardStack
+            Child = new StackPanel { Children = { bannerGrid, footer } }
         };
     }
 
@@ -339,22 +355,26 @@ public sealed partial class MainWindow
                 return;
             }
 
-            var resp = await client.CallAsync("workshop.query", new JsonObject
+            var req = new JsonObject
             {
                 ["appId"] = 1281930u,
                 ["sort"] = _workshopSort,
-                ["page"] = 1u,
+                ["page"] = _workshopPage,
                 ["pageSize"] = 16u,
                 ["search"] = _workshopQuery.Trim(),
-                ["version"] = "1.4.4"
-            });
+                ["version"] = _workshopVersion
+            };
+            if (!string.IsNullOrWhiteSpace(_workshopCategory))
+                req["category"] = _workshopCategory;
 
+            var resp = await client.CallAsync("workshop.query", req);
             if (resp["ok"]?.GetValue<bool>() != true)
             {
                 _workshopStatus = resp["error"]?.GetValue<string>() ?? "Workshop query failed.";
                 return;
             }
 
+            _workshopTotal = resp["data"]?["total"]?.GetValue<uint>() ?? 0;
             var list = new List<WorkshopCardData>();
             var arr = resp["data"]?["items"]?.AsArray();
             if (arr != null)
@@ -380,7 +400,7 @@ public sealed partial class MainWindow
                 }
             }
             _workshopItems = list;
-            _workshopStatus = $"Showing {_workshopItems.Count} mods from Steam Workshop.";
+            _workshopStatus = $"Showing {_workshopItems.Count} of {_workshopTotal:N0} mods · tML {_workshopVersion}";
         }
         catch (Exception ex)
         {
@@ -430,7 +450,6 @@ public sealed partial class MainWindow
                 AppendLog("[Workshop] Stores RPC download fell back to SteamCMD: " + (resp["error"]?.GetValue<string>() ?? "unknown"));
             }
 
-            // Fallback to WorkshopDownloader (SteamCMD / direct URL)
             var dest = await WorkshopDownloader.DownloadModAsync(workshopId, _cfg.DataRoot, msg =>
                 Dispatcher.UIThread.Post(() => { _workshopStatus = msg; AppendLog(msg); }));
             _workshopStatus = $"Installed {Path.GetFileName(dest)}!";
@@ -453,7 +472,6 @@ public sealed partial class MainWindow
         using (var fs = File.OpenRead(payloadPath))
             fs.Read(magic, 0, 4);
 
-        // Direct TMOD binary
         if (magic[0] == (byte)'T' && magic[1] == (byte)'M' && magic[2] == (byte)'O' && magic[3] == (byte)'D')
         {
             var safe = string.Concat(fallbackTitle.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim();
@@ -463,7 +481,6 @@ public sealed partial class MainWindow
             return Path.GetFileName(dest);
         }
 
-        // ZIP archive produced by WorkshopService.Downloads
         using var zip = ZipFile.OpenRead(payloadPath);
         var tmodEntries = zip.Entries
             .Where(e => e.Name.EndsWith(".tmod", StringComparison.OrdinalIgnoreCase))
@@ -479,7 +496,7 @@ public sealed partial class MainWindow
     }
 
     // ==================================================================
-    // MANAGE PAGE (Matches mobile screenshot 62445.jpg)
+    // MANAGE PAGE (ui_library.rs build_mods + build_packs + ModpackShare.kt)
     // ==================================================================
     private Control BuildManagePage()
     {
@@ -488,18 +505,28 @@ public sealed partial class MainWindow
         if (_manageTab == "packs") return BuildManageModPacksTab();
 
         var dock = new DockPanel { LastChildFill = true };
+        var rows = new StackPanel { Spacing = _cfg.CompactModView ? 6 : 10 };
 
-        var rows = new StackPanel { Spacing = 10 };
         void PopulateManageRows()
         {
             rows.Children.Clear();
             var filtered = _mods.Where(m =>
                 (_manageFilter == "all" || (_manageFilter == "enabled" && m.Enabled) || (_manageFilter == "disabled" && !m.Enabled)) &&
-                (string.IsNullOrWhiteSpace(_manageSearch) || m.Name.Contains(_manageSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+                (string.IsNullOrWhiteSpace(_manageSearch) ||
+                 m.DisplayName.Contains(_manageSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 m.Name.Contains(_manageSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 m.Author.Contains(_manageSearch.Trim(), StringComparison.OrdinalIgnoreCase))
             );
-            var list = (_manageSortDesc
-                ? filtered.OrderByDescending(m => m.Name, StringComparer.OrdinalIgnoreCase)
-                : filtered.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+
+            var sorted = _manageSortMode switch
+            {
+                "size" => filtered.OrderByDescending(m => m.SizeBytes).ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase),
+                "enabled" => filtered.OrderByDescending(m => m.Enabled).ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase),
+                _ => _manageSortDesc
+                    ? filtered.OrderByDescending(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
+                    : filtered.OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
+            };
+            var list = sorted.ToList();
 
             if (list.Count == 0)
             {
@@ -509,44 +536,62 @@ public sealed partial class MainWindow
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Children =
                     {
-                        new TextBlock { Text = _mods.Count == 0 ? "No .tmod files installed in this profile yet." : "No installed mods match your filter.", Foreground = _p.Muted },
+                        new TextBlock { Text = _mods.Count == 0 ? "No .tmod files installed in this instance yet." : "No installed mods match your filter.", Foreground = _p.Muted },
                         PillButton("Browse Steam Workshop", LauncherIcons.Download, true, () => Navigate("mods", "mods"))
                     }
                 }, pad: 24));
                 return;
             }
 
-            for (int i = 0; i < list.Count; i += 2)
+            if (_cfg.CompactModView)
             {
-                var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
-                var left = BuildInstalledModCard(list[i]);
-                left.Margin = new Thickness(0, 0, 6, 0);
-                Grid.SetColumn(left, 0);
-                rowGrid.Children.Add(left);
-
-                if (i + 1 < list.Count)
+                foreach (var mod in list)
+                    rows.Children.Add(BuildInstalledModCard(mod, compact: true));
+            }
+            else
+            {
+                for (int i = 0; i < list.Count; i += 2)
                 {
-                    var right = BuildInstalledModCard(list[i + 1]);
-                    right.Margin = new Thickness(6, 0, 0, 0);
-                    Grid.SetColumn(right, 1);
-                    rowGrid.Children.Add(right);
+                    var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+                    var left = BuildInstalledModCard(list[i], compact: false);
+                    left.Margin = new Thickness(0, 0, 6, 0);
+                    Grid.SetColumn(left, 0);
+                    rowGrid.Children.Add(left);
+
+                    if (i + 1 < list.Count)
+                    {
+                        var right = BuildInstalledModCard(list[i + 1], compact: false);
+                        right.Margin = new Thickness(6, 0, 0, 0);
+                        Grid.SetColumn(right, 1);
+                        rowGrid.Children.Add(right);
+                    }
+                    rows.Children.Add(rowGrid);
                 }
-                rows.Children.Add(rowGrid);
             }
         }
 
-        // Top Filter Toolbar Card (matches screenshot 62445.jpg)
-        var filterSearch = StyledTextBox(_manageSearch, "Search installed mods...", width: 220);
+        // Toolbar matching ui_library.rs build_mods
+        var filterSearch = StyledTextBox(_manageSearch, "Search installed mods...", width: 210);
         filterSearch.TextChanged += (_, _) => { _manageSearch = filterSearch.Text ?? ""; PopulateManageRows(); };
 
         var row1 = new WrapPanel { Orientation = Orientation.Horizontal };
         void AddFilterChip(Control c) { c.Margin = new Thickness(0, 0, 8, 8); row1.Children.Add(c); }
 
         AddFilterChip(filterSearch);
-        AddFilterChip(FilterChip("All", _manageFilter == "all", () => { _manageFilter = "all"; RebuildShell(); }));
-        AddFilterChip(FilterChip("Enabled", _manageFilter == "enabled", () => { _manageFilter = "enabled"; RebuildShell(); }));
+        AddFilterChip(FilterChip($"All ({_mods.Count})", _manageFilter == "all", () => { _manageFilter = "all"; RebuildShell(); }));
+        AddFilterChip(FilterChip($"Enabled ({_mods.Count(m => m.Enabled)})", _manageFilter == "enabled", () => { _manageFilter = "enabled"; RebuildShell(); }));
         AddFilterChip(FilterChip("Disabled", _manageFilter == "disabled", () => { _manageFilter = "disabled"; RebuildShell(); }));
-        AddFilterChip(FilterChip(_manageSortDesc ? "Sort: Z-A" : "Sort: A-Z", false, () => { _manageSortDesc = !_manageSortDesc; RebuildShell(); }));
+
+        var sortLabel = _manageSortMode switch { "size" => "Sort: Size", "enabled" => "Sort: Enabled", _ => _manageSortDesc ? "Sort: Name ↓" : "Sort: Name ↑" };
+        AddFilterChip(FilterChip(sortLabel, false, () =>
+        {
+            if (_manageSortMode == "name" && !_manageSortDesc) _manageSortDesc = true;
+            else if (_manageSortMode == "name") { _manageSortMode = "size"; _manageSortDesc = false; }
+            else if (_manageSortMode == "size") _manageSortMode = "enabled";
+            else { _manageSortMode = "name"; _manageSortDesc = false; }
+            RebuildShell();
+        }));
+
         AddFilterChip(PillButton("Enable all", null, false, () =>
         {
             foreach (var m in _mods) m.Enabled = true;
@@ -559,7 +604,13 @@ public sealed partial class MainWindow
             ModManager.SaveEnabled(_cfg.DataRoot, _mods);
             RebuildShell();
         }));
-        AddFilterChip(PillButton("Refresh", null, false, () => { ReloadProfileData(); RebuildShell(); }));
+        AddFilterChip(FilterChip(_cfg.CompactModView ? "Card View" : "Compact View", _cfg.CompactModView, () =>
+        {
+            _cfg.CompactModView = !_cfg.CompactModView;
+            _cfg.Save();
+            RebuildShell();
+        }));
+        AddFilterChip(PillButton("Refresh", null, false, () => { _modIconCache.Clear(); ReloadProfileData(); RebuildShell(); }));
 
         var toolbarCard = Card(row1, pad: 12);
         toolbarCard.Margin = new Thickness(0, 0, 0, 12);
@@ -589,45 +640,75 @@ public sealed partial class MainWindow
         return btn;
     }
 
-    private Border BuildInstalledModCard(ModEntry mod)
+    private Bitmap? GetModIconBitmap(ModEntry mod)
+    {
+        if (_modIconCache.TryGetValue(mod.FilePath, out var cached)) return cached;
+        if (mod.IconPngBytes is { Length: > 16 })
+        {
+            try
+            {
+                using var ms = new MemoryStream(mod.IconPngBytes);
+                var bmp = new Bitmap(ms);
+                _modIconCache[mod.FilePath] = bmp;
+                return bmp;
+            }
+            catch { }
+        }
+        return _bmpTml;
+    }
+
+    private Border BuildInstalledModCard(ModEntry mod, bool compact)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
 
-        // Left mod icon box
+        int iconSize = compact ? 32 : 48;
+        var bmp = GetModIconBitmap(mod);
         var iconBox = new Border
         {
-            Width = 48,
-            Height = 48,
-            CornerRadius = new CornerRadius(10),
+            Width = iconSize,
+            Height = iconSize,
+            CornerRadius = new CornerRadius(8),
+            ClipToBounds = true,
             Background = _p.SurfaceAlt,
             BorderBrush = _p.Edge,
             BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 12, 0),
-            Child = _bmpTml != null
-                ? new Image { Source = _bmpTml, Width = 34, Height = 34 }
-                : LauncherIcons.StrokeIcon(LauncherIcons.Mod, _p.Muted, 24)
+            Child = bmp != null
+                ? new Image { Source = bmp, Width = iconSize, Height = iconSize, Stretch = Stretch.UniformToFill }
+                : LauncherIcons.StrokeIcon(LauncherIcons.Mod, _p.Muted, 20)
         };
         Grid.SetColumn(iconBox, 0);
         grid.Children.Add(iconBox);
 
-        // Middle metadata
         var sizeText = mod.SizeBytes >= 1024 * 1024
             ? $"{mod.SizeBytes / (1024.0 * 1024.0):F1} MB"
             : $"{mod.SizeBytes / 1024.0:F1} KB";
+        var authorVer = string.Join(" · ", new[]
+        {
+            string.IsNullOrWhiteSpace(mod.Author) ? null : mod.Author,
+            string.IsNullOrWhiteSpace(mod.Version) ? null : $"v{mod.Version}",
+            mod.Side
+        }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
         var meta = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 3,
+            Spacing = compact ? 1 : 3,
             Children =
             {
-                new TextBlock { Text = mod.Name, FontSize = 14, FontWeight = FontWeight.Bold, Foreground = _p.Ink, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = $"{sizeText} · {(mod.Enabled ? "Enabled" : "Disabled")}", FontSize = 12, Foreground = _p.Muted }
+                new TextBlock { Text = mod.DisplayName, FontSize = compact ? 13 : 14, FontWeight = FontWeight.Bold, Foreground = _p.Ink, TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock
+                {
+                    Text = compact ? $"{authorVer} · {sizeText}" : (string.IsNullOrEmpty(authorVer) ? sizeText : $"{authorVer}\n{sizeText}"),
+                    FontSize = 11,
+                    Foreground = _p.Muted,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                }
             }
         };
         Grid.SetColumn(meta, 1);
         grid.Children.Add(meta);
 
-        // Gear button -> jump to ModConfig editor
         var gearBtn = CircleIconButton(LauncherIcons.Settings, "Edit ModConfig JSON", () =>
         {
             var cfgDir = Path.Combine(_cfg.DataRoot, "ModConfigs");
@@ -644,7 +725,6 @@ public sealed partial class MainWindow
         Grid.SetColumn(gearBtn, 2);
         grid.Children.Add(gearBtn);
 
-        // ToggleSwitch matching screenshot 62445.jpg
         var toggle = new ToggleSwitch
         {
             IsChecked = mod.Enabled,
@@ -660,7 +740,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(toggle, 3);
         grid.Children.Add(toggle);
 
-        return Card(grid, pad: 12);
+        return Card(grid, pad: compact ? 8 : 12);
     }
 
     private Control BuildManageSavesTab(bool isWorlds)
@@ -696,7 +776,7 @@ public sealed partial class MainWindow
         {
             stack.Children.Add(Card(new TextBlock
             {
-                Text = isWorlds ? "No .wld world files found in this profile." : "No .plr character files found in this profile.",
+                Text = isWorlds ? "No .wld world files found in this instance." : "No .plr character files found in this instance.",
                 Foreground = _p.Muted
             }, pad: 20));
         }
@@ -725,62 +805,160 @@ public sealed partial class MainWindow
         return new ScrollViewer { Content = stack };
     }
 
+    // Port of ui_library.rs build_packs + ModpackShare.kt (Save pack, Apply pack, TMLP1: share code export & import!)
     private Control BuildManageModPacksTab()
     {
-        var profiles = ProfileManager.ListProfiles();
-        var newNameBox = StyledTextBox("", "New instance / modpack name (e.g. Calamity-Infernum)", width: 280);
+        var packs = ModPackManager.LoadAll(_cfg.DataRoot);
+        var enabledIds = _mods.Where(m => m.Enabled).Select(m => m.Name).ToList();
 
-        var stack = new StackPanel
+        var packNameBox = StyledTextBox(_modPackNameDraft, "Mod pack name (e.g. Calamity + Infernum)", width: 260);
+        packNameBox.TextChanged += (_, _) => _modPackNameDraft = packNameBox.Text ?? "";
+
+        var codeBox = StyledTextBox(_modPackCodeDraft, "Paste TMLP1:... share code or JSON mod list", width: 380);
+        codeBox.TextChanged += (_, _) => _modPackCodeDraft = codeBox.Text ?? "";
+
+        var headerStack = new StackPanel
         {
-            Spacing = 12,
+            Spacing = 10,
             Children =
             {
-                Card(new StackPanel
+                new TextBlock { Text = "Mod Packs & TMLP1: Share Codes", FontSize = 17, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                new TextBlock { Text = $"Currently enabled: {enabledIds.Count} mod(s). Share codes are 100% compatible with mobile tML-Pocket-Launcher.", FontSize = 12, Foreground = _p.Muted },
+                new WrapPanel
                 {
-                    Spacing = 8,
+                    Orientation = Orientation.Horizontal,
                     Children =
                     {
-                        new TextBlock { Text = "Instance & Mod Pack Profiles", FontSize = 17, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                        new TextBlock { Text = "Each profile isolates its own Mods/, Worlds/, Players/, ModConfigs/, benchmarks/, and PerfConfig.json.", FontSize = 12, Foreground = _p.Muted },
-                        new StackPanel
+                        MarginWrap(packNameBox),
+                        MarginWrap(PillButton("Save Current Mods as Pack", LauncherIcons.Plus, true, () =>
                         {
-                            Orientation = Orientation.Horizontal,
-                            Spacing = 8,
-                            Children =
+                            try
                             {
-                                newNameBox,
-                                PillButton("Create Profile", LauncherIcons.Plus, true, () =>
-                                {
-                                    var raw = newNameBox.Text?.Trim();
-                                    if (string.IsNullOrWhiteSpace(raw)) return;
-                                    var created = ProfileManager.CreateProfile(raw);
-                                    SwitchProfile(created);
-                                })
+                                var name = string.IsNullOrWhiteSpace(_modPackNameDraft) ? $"{_activeProfile}-Pack" : _modPackNameDraft;
+                                ModPackManager.SavePack(_cfg.DataRoot, name, enabledIds);
+                                _modPackNameDraft = "";
+                                _statusMessage = $"Saved mod pack '{name}' ({enabledIds.Count} mods).";
                             }
-                        }
+                            catch (Exception ex) { _statusMessage = ex.Message; }
+                            RebuildShell();
+                        })),
+                        MarginWrap(PillButton("Share Current (TMLP1:)", LauncherIcons.File, false, async () =>
+                        {
+                            try
+                            {
+                                var code = ModPackManager.EncodeShareCode(_activeProfile, enabledIds);
+                                _modPackShareOutput = code;
+                                var cb = TopLevel.GetTopLevel(this)?.Clipboard;
+                                if (cb != null) await cb.SetTextAsync(code);
+                                _statusMessage = "Copied TMLP1: share code to clipboard!";
+                            }
+                            catch (Exception ex) { _statusMessage = ex.Message; }
+                            RebuildShell();
+                        })),
+                        MarginWrap(PillButton("Manage Instances", LauncherIcons.Game, false, () => Navigate("instances")))
                     }
-                }, pad: 16)
+                },
+                new WrapPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        MarginWrap(codeBox),
+                        MarginWrap(PillButton("Import TMLP1: / JSON", LauncherIcons.Download, false, () =>
+                        {
+                            try
+                            {
+                                var (name, mods) = ModPackManager.DecodeShareCode(_modPackCodeDraft);
+                                ModPackManager.SavePack(_cfg.DataRoot, name, mods);
+                                _modPackCodeDraft = "";
+                                _statusMessage = $"Imported mod pack '{name}' ({mods.Count} mods).";
+                            }
+                            catch (Exception ex) { _statusMessage = ex.Message; }
+                            RebuildShell();
+                        }))
+                    }
+                }
             }
         };
 
-        foreach (var prof in profiles)
+        if (!string.IsNullOrWhiteSpace(_modPackShareOutput))
         {
-            bool active = prof.Equals(_activeProfile, StringComparison.OrdinalIgnoreCase);
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            row.Children.Add(new StackPanel
+            var shareOutBox = StyledTextBox(_modPackShareOutput, "");
+            shareOutBox.IsReadOnly = true;
+            headerStack.Children.Add(shareOutBox);
+        }
+        headerStack.Children.Add(new TextBlock { Text = _statusMessage, FontSize = 12, Foreground = _p.Accent });
+
+        var stack = new StackPanel { Spacing = 10, Children = { Card(headerStack, pad: 16) } };
+
+        if (packs.Count == 0)
+        {
+            stack.Children.Add(Card(new TextBlock { Text = "No saved mod packs yet. Enable your mods and click 'Save Current Mods as Pack' or import a TMLP1: code from mobile.", Foreground = _p.Muted }, pad: 18));
+        }
+        else
+        {
+            foreach (var pack in packs)
             {
-                Spacing = 2,
-                Children =
+                var installedSet = _mods.Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                int missing = pack.Mods.Count(m => !installedSet.Contains(m));
+                var pCap = pack;
+
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                row.Children.Add(new StackPanel
                 {
-                    new TextBlock { Text = prof, FontSize = 15, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = ProfileManager.GetProfileDataRoot(prof), FontSize = 12, Foreground = _p.Muted }
-                }
-            });
-            var captured = prof;
-            var btn = PillButton(active ? "Active" : "Switch", active ? LauncherIcons.Check : null, active, () => SwitchProfile(captured));
-            Grid.SetColumn(btn, 1);
-            row.Children.Add(btn);
-            stack.Children.Add(Card(row, pad: 14, border: active ? _p.Accent : _p.Edge, borderThickness: active ? 2 : 1));
+                    Spacing = 3,
+                    Children =
+                    {
+                        new TextBlock { Text = pack.Name, FontSize = 15, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                        new TextBlock
+                        {
+                            Text = missing > 0
+                                ? $"{pack.Mods.Count} mods ({missing} not yet installed) · Updated {pack.UpdatedUtc.ToLocalTime():g}"
+                                : $"{pack.Mods.Count} mods (all installed) · Updated {pack.UpdatedUtc.ToLocalTime():g}",
+                            FontSize = 12,
+                            Foreground = _p.Muted
+                        }
+                    }
+                });
+
+                var btns = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        PillButton("Apply", LauncherIcons.Check, true, () =>
+                        {
+                            ModManager.ApplyEnabledList(_cfg.DataRoot, pCap.Mods);
+                            ReloadProfileData();
+                            _statusMessage = $"Applied mod pack '{pCap.Name}' ({pCap.Mods.Count} mods).";
+                            RebuildShell();
+                        }),
+                        PillButton("Copy Code", LauncherIcons.File, false, async () =>
+                        {
+                            try
+                            {
+                                var code = ModPackManager.EncodeShareCode(pCap.Name, pCap.Mods);
+                                _modPackShareOutput = code;
+                                var cb = TopLevel.GetTopLevel(this)?.Clipboard;
+                                if (cb != null) await cb.SetTextAsync(code);
+                                _statusMessage = $"Copied TMLP1: code for '{pCap.Name}'.";
+                            }
+                            catch (Exception ex) { _statusMessage = ex.Message; }
+                            RebuildShell();
+                        }),
+                        PillButton("Delete", null, false, () =>
+                        {
+                            ModPackManager.DeletePack(pCap);
+                            _statusMessage = $"Deleted pack '{pCap.Name}'.";
+                            RebuildShell();
+                        })
+                    }
+                };
+                Grid.SetColumn(btns, 1);
+                row.Children.Add(btns);
+                stack.Children.Add(Card(row, pad: 14));
+            }
         }
 
         return new ScrollViewer { Content = stack };

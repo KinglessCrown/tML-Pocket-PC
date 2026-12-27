@@ -9,18 +9,54 @@ namespace TmlPocketPc.App;
 
 public sealed partial class MainWindow
 {
+    private static readonly (string Id, string Title, string Detail, string Icon)[] AllQuickTools =
+    [
+        ("mods", "Mod management", "Activation and dependencies", LauncherIcons.Mod),
+        ("browse", "Get mods", "Browse and update", LauncherIcons.Download),
+        ("packs", "Mod packs", "Save & share TMLP1: mod packs", LauncherIcons.Wrench),
+        ("patches", "Game patches", "Compatibility and ModConfigs", LauncherIcons.Sliders),
+        ("controls", "Controls & launch", "Input, gamepads & args", LauncherIcons.Joystick),
+        ("storage", "Game directory", "Assets and saves", LauncherIcons.Folder),
+        ("tasks", "Benchmarks", "Frame-time & telemetry logs", LauncherIcons.Chart),
+        ("accounts", "Store accounts", "Steam / GOG", LauncherIcons.User),
+        ("logs", "Diagnostic logs", "Launch and troubleshooting", LauncherIcons.File),
+        ("activity", "Game instances", "Switch, rename & archive profiles", LauncherIcons.Game)
+    ];
+
+    private void TriggerQuickTool(string id)
+    {
+        switch (id)
+        {
+            case "mods": Navigate("manage", "mods"); break;
+            case "browse": Navigate("mods", "mods"); break;
+            case "packs": Navigate("manage", "packs"); break;
+            case "patches": Navigate("tools", "patches"); break;
+            case "controls": Navigate("settings", "controls"); break;
+            case "storage": OpenFolder(_cfg.DataRoot); break;
+            case "tasks": Navigate("tools", "benchmarks"); break;
+            case "accounts": Navigate("games", "terraria"); break;
+            case "logs": Navigate("tools", "console"); break;
+            case "activity": Navigate("instances"); break;
+            default: Navigate("manage", "mods"); break;
+        }
+    }
+
     // ==================================================================
-    // HOME PAGE (Matches mobile screenshot 62442.jpg)
+    // HOME PAGE (ui_home.rs + HomeDashboard.kt)
     // ==================================================================
     private Control BuildHomePage()
     {
         var dock = new DockPanel { LastChildFill = true };
 
-        // Bottom Launch Dock Bar (Terraria assets | Instance picker | Launch game)
         var launchBar = BuildBottomLaunchDock();
         DockPanel.SetDock(launchBar, Dock.Bottom);
         dock.Children.Add(launchBar);
 
+        if (_shortcutPickerOpen)
+        {
+            dock.Children.Add(BuildShortcutPickerPanel());
+            return dock;
+        }
         if (_homeTab == "overview")
         {
             dock.Children.Add(BuildProfileOverviewTab());
@@ -32,7 +68,7 @@ public sealed partial class MainWindow
             return dock;
         }
 
-        // Dashboard: Left "Game setup" card + Right 2x2 "Shortcuts" grid
+        // Dashboard: Left "Game setup" card + Right 2x2 customizable "Shortcuts" grid
         var mainGrid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("1.1*,1*"),
@@ -62,7 +98,7 @@ public sealed partial class MainWindow
                 DividerLine(),
                 SetupRow("tModLoader", IsTmlReady ? Path.GetFileName(_cfg.TmodLoaderPath) + " · Ready" : "Not configured — click to install", IsTmlReady, () => Navigate("games", "tml")),
                 DividerLine(),
-                SetupRow("Runtime", IsNativePerfReady ? ".NET 10 · Native Rust perf-core active" : ".NET 10 · Managed fast paths", true, () => Navigate("settings", "performance")),
+                SetupRow("Runtime", IsNativePerfReady ? $".NET {Environment.Version.Major} · Native Rust perf-core active" : $".NET {Environment.Version.Major} · Managed fast paths", true, () => Navigate("settings", "performance")),
                 new TextBlock
                 {
                     Text = _statusMessage,
@@ -79,7 +115,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(setupCard, 0);
         mainGrid.Children.Add(setupCard);
 
-        // Right column: Shortcuts header + 2x2 cards
+        // Right column: Shortcuts header with real "Custom" ShortcutPicker button (HomeDashboard.kt)
         var shortcutsHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 0, 2, 10) };
         shortcutsHeader.Children.Add(new TextBlock { Text = "Shortcuts", FontSize = 17, FontWeight = FontWeight.Bold, Foreground = _p.Ink });
         var customBtn = new Button
@@ -92,12 +128,17 @@ public sealed partial class MainWindow
                 Spacing = 6,
                 Children =
                 {
-                    new TextBlock { Text = "Custom", FontSize = 13, Foreground = _p.Muted, VerticalAlignment = VerticalAlignment.Center },
-                    LauncherIcons.StrokeIcon(LauncherIcons.Sliders, _p.Muted, 15)
+                    new TextBlock { Text = "Custom", FontSize = 13, Foreground = _p.Accent, VerticalAlignment = VerticalAlignment.Center },
+                    LauncherIcons.StrokeIcon(LauncherIcons.Sliders, _p.Accent, 15)
                 }
             }
         };
-        customBtn.Click += (_, _) => Navigate("settings", "appearance");
+        customBtn.Click += (_, _) =>
+        {
+            _shortcutDraft = new List<string>(_cfg.QuickTools);
+            _shortcutPickerOpen = true;
+            RebuildShell();
+        };
         Grid.SetColumn(customBtn, 1);
         shortcutsHeader.Children.Add(customBtn);
 
@@ -107,10 +148,15 @@ public sealed partial class MainWindow
             RowDefinitions = new RowDefinitions("*,*")
         };
 
-        AddShortcutTile(shortcutsGrid, 0, 0, LauncherIcons.Mod, "Mod management", "Activation and dependencies", () => Navigate("manage", "mods"));
-        AddShortcutTile(shortcutsGrid, 1, 0, LauncherIcons.Download, "Get mods", "Browse and update", () => Navigate("mods", "mods"));
-        AddShortcutTile(shortcutsGrid, 0, 1, LauncherIcons.Chart, "Benchmarks", "Frame-time & telemetry logs", () => Navigate("tools", "benchmarks"));
-        AddShortcutTile(shortcutsGrid, 1, 1, LauncherIcons.Folder, "Game directory", "Assets and saves", () => OpenFolder(_cfg.DataRoot));
+        var selectedIds = _cfg.QuickTools is { Count: 4 } ? _cfg.QuickTools : ["mods", "browse", "packs", "storage"];
+        for (int i = 0; i < 4; i++)
+        {
+            var id = selectedIds[i];
+            var tool = AllQuickTools.FirstOrDefault(t => t.Id == id);
+            if (string.IsNullOrEmpty(tool.Id)) tool = AllQuickTools[i];
+            var capturedId = tool.Id;
+            AddShortcutTile(shortcutsGrid, i % 2, i / 2, tool.Icon, tool.Title, tool.Detail, () => TriggerQuickTool(capturedId));
+        }
 
         var rightDock = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(shortcutsHeader, Dock.Top);
@@ -121,6 +167,313 @@ public sealed partial class MainWindow
 
         dock.Children.Add(mainGrid);
         return dock;
+    }
+
+    // Port of HomeDashboard.kt ShortcutPicker — choose 4 shortcuts in order
+    private Control BuildShortcutPickerPanel()
+    {
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 0, 0, 10) };
+        header.Children.Add(new StackPanel
+        {
+            Spacing = 3,
+            Children =
+            {
+                new TextBlock { Text = "Customize shortcuts", FontSize = 19, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                new TextBlock { Text = $"Choose 4 shortcuts for Home ({_shortcutDraft.Count} / 4 selected). They appear in the order you select them.", FontSize = 12, Foreground = _p.Muted }
+            }
+        });
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                PillButton("Cancel", null, false, () => { _shortcutPickerOpen = false; RebuildShell(); }),
+                PillButton("Save 4 Shortcuts", LauncherIcons.Check, _shortcutDraft.Count == 4, () =>
+                {
+                    if (_shortcutDraft.Count != 4) return;
+                    _cfg.QuickTools = new List<string>(_shortcutDraft);
+                    _cfg.Save();
+                    _shortcutPickerOpen = false;
+                    _statusMessage = "Home shortcuts saved.";
+                    RebuildShell();
+                })
+            }
+        };
+        Grid.SetColumn(actions, 1);
+        header.Children.Add(actions);
+
+        var rows = new StackPanel { Spacing = 8 };
+        for (int i = 0; i < AllQuickTools.Length; i += 2)
+        {
+            var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+            for (int c = 0; c < 2 && i + c < AllQuickTools.Length; c++)
+            {
+                var tool = AllQuickTools[i + c];
+                int orderIdx = _shortcutDraft.IndexOf(tool.Id);
+                bool picked = orderIdx >= 0;
+
+                var tileGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+                var ico = LauncherIcons.StrokeIcon(tool.Icon, picked ? _p.Accent : _p.Muted, 20);
+                ico.Margin = new Thickness(0, 0, 12, 0);
+                ico.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(ico, 0);
+                tileGrid.Children.Add(ico);
+
+                var meta = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock { Text = tool.Title, FontSize = 14, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                        new TextBlock { Text = tool.Detail, FontSize = 11, Foreground = _p.Muted }
+                    }
+                };
+                Grid.SetColumn(meta, 1);
+                tileGrid.Children.Add(meta);
+
+                var badge = BadgePill(picked ? $"#{orderIdx + 1}" : "Add", accent: picked);
+                badge.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(badge, 2);
+                tileGrid.Children.Add(badge);
+
+                var captured = tool.Id;
+                var btn = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(12),
+                    CornerRadius = new CornerRadius(ActiveCardRadius),
+                    Background = picked ? _p.Selected : _p.SurfaceAlt,
+                    BorderBrush = picked ? _p.Accent : _p.Edge,
+                    BorderThickness = new Thickness(picked ? 2 : 1),
+                    Margin = new Thickness(c == 0 ? 0 : 6, 0, c == 1 ? 0 : 6, 0),
+                    Content = tileGrid
+                };
+                btn.Click += (_, _) =>
+                {
+                    if (_shortcutDraft.Contains(captured))
+                        _shortcutDraft.Remove(captured);
+                    else if (_shortcutDraft.Count < 4)
+                        _shortcutDraft.Add(captured);
+                    RebuildShell();
+                };
+                Grid.SetColumn(btn, c);
+                rowGrid.Children.Add(btn);
+            }
+            rows.Children.Add(rowGrid);
+        }
+
+        return new ScrollViewer
+        {
+            Margin = new Thickness(0, 0, 0, 12),
+            Content = Card(new StackPanel { Spacing = 10, Children = { header, rows } }, pad: 18)
+        };
+    }
+
+    // Port of ui_home.rs draw_overview_panel (active instance + tML version + Manage > + 3 stat cards)
+    private Control BuildProfileOverviewTab()
+    {
+        var enabledMods = _mods.Count(m => m.Enabled);
+        var benchCount = BenchmarkLogger.LoadHistory(_cfg.DataRoot).Count;
+
+        var topRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 0, 0, 14) };
+        topRow.Children.Add(new StackPanel
+        {
+            Spacing = 3,
+            Children =
+            {
+                new TextBlock { Text = _activeProfile, FontSize = 19, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                new TextBlock { Text = $"tModLoader 1.4.4 · Perf: {_cfg.PerfProfile} · {_cfg.DataRoot}", FontSize = 12, Foreground = _p.Muted }
+            }
+        });
+        var mgBtn = PillButton("Manage Instances", LauncherIcons.ChevronRight, false, () => Navigate("instances"));
+        Grid.SetColumn(mgBtn, 1);
+        topRow.Children.Add(mgBtn);
+
+        var statsGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*") };
+
+        void AddStatCard(int col, string bigValue, string label, Action onClick)
+        {
+            var btn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(18, 20),
+                CornerRadius = new CornerRadius(ActiveCardRadius),
+                Background = _p.SurfaceAlt,
+                BorderBrush = _p.Edge,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 2 ? 0 : 6, 0),
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = bigValue, FontSize = 24, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
+                        new TextBlock { Text = label, FontSize = 13, Foreground = _p.Muted }
+                    }
+                }
+            };
+            btn.Click += (_, _) => onClick();
+            Grid.SetColumn(btn, col);
+            statsGrid.Children.Add(btn);
+        }
+
+        AddStatCard(0, $"{enabledMods} / {_mods.Count}", "Enabled mods", () => Navigate("manage", "mods"));
+        AddStatCard(1, _cfg.PerfProfile, "Performance & Controls", () => Navigate("settings", "performance"));
+        AddStatCard(2, $"{benchCount}", "Recorded benchmarks", () => Navigate("tools", "benchmarks"));
+
+        return new ScrollViewer
+        {
+            Margin = new Thickness(0, 0, 0, 12),
+            Content = Card(new StackPanel
+            {
+                Spacing = 12,
+                Children =
+                {
+                    topRow,
+                    statsGrid,
+                    new TextBlock { Text = $"Live Telemetry: {_liveBenchSummary}", FontSize = 12, Foreground = _p.Accent, Margin = new Thickness(0, 6, 0, 0) }
+                }
+            }, pad: 18)
+        };
+    }
+
+    // Port of ui_library.rs build_instances + GameInstances.kt (Create, Switch, Rename, Archive, Delete, Save backups)
+    private Control BuildInstancesPage()
+    {
+        var catalog = ProfileManager.LoadCatalog();
+        var newNameBox = StyledTextBox("", "New instance name (e.g. Calamity + Infernum)", width: 280);
+
+        var topToolbar = new WrapPanel { Orientation = Orientation.Horizontal };
+        void AddTool(Control c) { c.Margin = new Thickness(0, 0, 8, 8); topToolbar.Children.Add(c); }
+
+        AddTool(newNameBox);
+        AddTool(PillButton("Create instance", LauncherIcons.Plus, true, () =>
+        {
+            var raw = newNameBox.Text?.Trim() ?? "";
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            try
+            {
+                var created = ProfileManager.CreateInstance(raw);
+                SwitchInstance(created.Id);
+            }
+            catch (Exception ex) { _statusMessage = ex.Message; RebuildShell(); }
+        }));
+        AddTool(PillButton("Save backups", LauncherIcons.Download, false, () => Navigate("manage", "worlds")));
+        AddTool(PillButton("Back to Home", LauncherIcons.Home, false, () => Navigate("home", "dashboard")));
+
+        var stack = new StackPanel
+        {
+            Spacing = 10,
+            Children = { Card(topToolbar, pad: 12) }
+        };
+
+        foreach (var item in catalog.Entries)
+        {
+            bool isDefault = item.Id.Equals(ProfileManager.DefaultId, StringComparison.OrdinalIgnoreCase);
+            bool isActive = item.Id.Equals(catalog.ActiveId, StringComparison.OrdinalIgnoreCase);
+            var rootDir = ProfileManager.GetInstanceDataRoot(item.Id);
+            var modCount = Directory.Exists(ModManager.GetModsDir(rootDir))
+                ? Directory.GetFiles(ModManager.GetModsDir(rootDir), "*.tmod").Length
+                : 0;
+
+            var cardStack = new StackPanel { Spacing = 8 };
+            var titleRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = item.Name, FontSize = 16, FontWeight = FontWeight.Bold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center },
+                    BadgePill(isActive ? "Active" : item.Archived ? "Archived" : "Ready", accent: isActive)
+                }
+            };
+            cardStack.Children.Add(titleRow);
+            cardStack.Children.Add(new TextBlock
+            {
+                Text = $"{modCount} mod(s) · {rootDir}",
+                FontSize = 12,
+                Foreground = _p.Muted
+            });
+
+            if (_renameInstanceId == item.Id)
+            {
+                var renBox = StyledTextBox(_renameInstanceDraft, "New display name", width: 240);
+                renBox.TextChanged += (_, _) => _renameInstanceDraft = renBox.Text ?? "";
+                var idCap = item.Id;
+                cardStack.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        renBox,
+                        PillButton("Save Name", LauncherIcons.Check, true, () =>
+                        {
+                            ProfileManager.RenameInstance(idCap, _renameInstanceDraft);
+                            if (idCap == _activeInstanceId)
+                                _activeProfile = ProfileManager.GetActiveInstance().Name;
+                            _renameInstanceId = "";
+                            RebuildShell();
+                        }),
+                        PillButton("Cancel", null, false, () => { _renameInstanceId = ""; RebuildShell(); })
+                    }
+                });
+            }
+            else
+            {
+                var idCap = item.Id;
+                var nameCap = item.Name;
+                var btns = new WrapPanel { Orientation = Orientation.Horizontal };
+                void AddBtn(Control c) { c.Margin = new Thickness(0, 0, 8, 4); btns.Children.Add(c); }
+
+                if (!isActive && !item.Archived)
+                    AddBtn(PillButton("Switch", LauncherIcons.Check, true, () => SwitchInstance(idCap)));
+
+                AddBtn(PillButton("Rename", null, false, () =>
+                {
+                    _renameInstanceId = idCap;
+                    _renameInstanceDraft = nameCap;
+                    RebuildShell();
+                }));
+
+                AddBtn(PillButton("Open Folder", LauncherIcons.Folder, false, () => OpenFolder(rootDir)));
+
+                if (!isDefault)
+                {
+                    AddBtn(PillButton(item.Archived ? "Unarchive" : "Archive", null, false, () =>
+                    {
+                        ProfileManager.ToggleArchive(idCap);
+                        var act = ProfileManager.GetActiveInstance();
+                        _activeInstanceId = act.Id;
+                        _activeProfile = act.Name;
+                        _cfg.DataRoot = ProfileManager.GetInstanceDataRoot(act.Id);
+                        ReloadProfileData();
+                        RebuildShell();
+                    }));
+
+                    AddBtn(PillButton("Delete", null, false, () =>
+                    {
+                        ProfileManager.DeleteInstance(idCap);
+                        var act = ProfileManager.GetActiveInstance();
+                        _activeInstanceId = act.Id;
+                        _activeProfile = act.Name;
+                        _cfg.DataRoot = ProfileManager.GetInstanceDataRoot(act.Id);
+                        ReloadProfileData();
+                        RebuildShell();
+                    }));
+                }
+
+                cardStack.Children.Add(btns);
+            }
+
+            stack.Children.Add(Card(cardStack, pad: 14, border: isActive ? _p.Accent : _p.Edge, borderThickness: isActive ? 2 : -1));
+        }
+
+        return new ScrollViewer { Content = stack };
     }
 
     private Button SetupRow(string title, string subtitle, bool ok, Action onClick)
@@ -135,7 +488,7 @@ public sealed partial class MainWindow
                 new TextBlock { Text = subtitle, FontSize = 12, Foreground = _p.Muted, TextTrimming = TextTrimming.CharacterEllipsis }
             }
         });
-        var check = LauncherIcons.StrokeIcon(ok ? LauncherIcons.Check : LauncherIcons.ChevronRight, ok ? LauncherTheme.Brush("#6FE3A2") : _p.Muted, 18);
+        var check = LauncherIcons.StrokeIcon(ok ? LauncherIcons.Check : LauncherIcons.ChevronRight, ok ? LauncherTheme.Brush("#86BC75") : _p.Accent, 18);
         check.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(check, 1);
         grid.Children.Add(check);
@@ -163,7 +516,7 @@ public sealed partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                LauncherIcons.StrokeIcon(iconPath, _p.Muted, 22),
+                LauncherIcons.StrokeIcon(iconPath, _p.Accent, 22),
                 new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = _p.Ink },
                 new TextBlock { Text = subtitle, FontSize = 12, Foreground = _p.Muted }
             }
@@ -178,8 +531,8 @@ public sealed partial class MainWindow
             VerticalContentAlignment = VerticalAlignment.Center,
             Background = _p.Surface,
             BorderBrush = _p.Edge,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(_p.CardRadius),
+            BorderThickness = new Thickness(_p.BorderWidth),
+            CornerRadius = new CornerRadius(ActiveCardRadius),
             Padding = new Thickness(16),
             Margin = new Thickness(col == 0 ? 0 : 6, row == 0 ? 0 : 6, col == 1 ? 0 : 6, row == 1 ? 0 : 6)
         };
@@ -189,11 +542,11 @@ public sealed partial class MainWindow
         grid.Children.Add(btn);
     }
 
+    // Port of ui_home.rs draw_launch_dock: Terraria assets | Log icon | Instance pill (opens Game Instances!) | Play pill
     private Border BuildBottomLaunchDock()
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto") };
 
-        // Left: Terraria assets button
         var leftStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
         if (_bmpTerraria != null)
             leftStack.Children.Add(new Image { Source = _bmpTerraria, Width = 34, Height = 34 });
@@ -203,15 +556,10 @@ public sealed partial class MainWindow
             Children =
             {
                 new TextBlock { Text = "Terraria assets", FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = _p.Ink },
-                new TextBlock
-                {
-                    Text = IsContentReady ? "PC Edition · Ready" : "Not configured",
-                    FontSize = 12,
-                    Foreground = _p.Muted
-                }
+                new TextBlock { Text = IsContentReady ? "PC Edition · Ready" : "Not configured", FontSize = 12, Foreground = _p.Muted }
             }
         });
-        leftStack.Children.Add(LauncherIcons.StrokeIcon(LauncherIcons.ChevronRight, _p.Muted, 16));
+        leftStack.Children.Add(LauncherIcons.StrokeIcon(LauncherIcons.ChevronRight, _p.Accent, 16));
         var assetsBtn = new Button
         {
             Content = leftStack,
@@ -223,40 +571,46 @@ public sealed partial class MainWindow
         Grid.SetColumn(assetsBtn, 0);
         grid.Children.Add(assetsBtn);
 
-        // Quick log button
         var logBtn = CircleIconButton(LauncherIcons.File, "Open Launch Console", () => Navigate("tools", "console"));
         logBtn.Margin = new Thickness(0, 0, 10, 0);
         Grid.SetColumn(logBtn, 1);
         grid.Children.Add(logBtn);
 
-        // Instance selector pill
-        var profiles = ProfileManager.ListProfiles();
-        var profileCombo = new ComboBox
+        // Instance pill matching ui_home.rs draw_launch_dock (tML logo + version + active instance name + chevron -> nav:instances)
+        var instContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        if (_bmpTml != null)
+            instContent.Children.Add(new Image { Source = _bmpTml, Width = 26, Height = 26 });
+        instContent.Children.Add(new StackPanel
         {
-            ItemsSource = profiles,
-            SelectedItem = _activeProfile,
-            MinWidth = 175,
             VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "tML 1.4.4", FontSize = 10, Foreground = _p.Muted },
+                new TextBlock { Text = _activeProfile, FontSize = 13, FontWeight = FontWeight.Bold, Foreground = _p.Ink, MaxWidth = 150, TextTrimming = TextTrimming.CharacterEllipsis }
+            }
+        });
+        instContent.Children.Add(LauncherIcons.StrokeIcon(LauncherIcons.ChevronRight, _p.Accent, 14));
+
+        var instBtn = new Button
+        {
+            Content = instContent,
+            Padding = new Thickness(14, 8),
+            CornerRadius = new CornerRadius(_p.SkinId == "liquid" ? 20 : 12),
             Background = _p.SurfaceAlt,
-            Foreground = _p.Ink,
             BorderBrush = _p.Edge,
-            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 12, 0)
         };
-        profileCombo.SelectionChanged += (_, _) =>
-        {
-            if (profileCombo.SelectedItem is string s && s != _activeProfile)
-                SwitchProfile(s);
-        };
-        Grid.SetColumn(profileCombo, 2);
-        grid.Children.Add(profileCombo);
+        ToolTip.SetTip(instBtn, "Manage Game Instances (Create, Switch, Rename, Archive)");
+        instBtn.Click += (_, _) => Navigate("instances");
+        Grid.SetColumn(instBtn, 2);
+        grid.Children.Add(instBtn);
 
-        // Bright Launch / Stop game pill
         bool running = _runningProcess is { HasExited: false };
         var launchBtn = new Button
         {
             Padding = new Thickness(22, 12),
-            CornerRadius = new CornerRadius(18),
+            CornerRadius = new CornerRadius(_p.SkinId == "liquid" ? 20 : 12),
             Background = running ? LauncherTheme.Brush("#C62828") : _p.Accent,
             BorderThickness = new Thickness(0),
             Content = new StackPanel
@@ -284,43 +638,6 @@ public sealed partial class MainWindow
         return Card(grid, pad: 12);
     }
 
-    private Control BuildProfileOverviewTab()
-    {
-        var worlds = SaveLibraryManager.LoadWorlds(_cfg.DataRoot);
-        var players = SaveLibraryManager.LoadPlayers(_cfg.DataRoot);
-        var enabledMods = _mods.Count(m => m.Enabled);
-
-        return new ScrollViewer
-        {
-            Margin = new Thickness(0, 0, 0, 12),
-            Content = Card(new StackPanel
-            {
-                Spacing = 10,
-                Children =
-                {
-                    new TextBlock { Text = $"Profile Overview · {_activeProfile}", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = $"Data directory: {_cfg.DataRoot}", FontSize = 12, Foreground = _p.Muted },
-                    DividerLine(),
-                    new TextBlock { Text = $"Active Mods: {enabledMods} / {_mods.Count}", FontSize = 14, Foreground = _p.Ink },
-                    new TextBlock { Text = $"Worlds: {worlds.Count}   ·   Characters: {players.Count}", FontSize = 14, Foreground = _p.Ink },
-                    new TextBlock { Text = $"Performance Profile: {_cfg.PerfProfile}   ·   Dust Cap: {_perf.MaxActiveDustBudget}", FontSize = 14, Foreground = _p.Ink },
-                    new TextBlock { Text = $"Live Telemetry: {_liveBenchSummary}", FontSize = 13, Foreground = _p.Accent },
-                    new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 10,
-                        Margin = new Thickness(0, 8, 0, 0),
-                        Children =
-                        {
-                            PillButton("Manage Mod Packs & Profiles", LauncherIcons.Wrench, true, () => Navigate("manage", "packs")),
-                            PillButton("Open Data Folder", LauncherIcons.Folder, false, () => OpenFolder(_cfg.DataRoot))
-                        }
-                    }
-                }
-            }, pad: 18)
-        };
-    }
-
     private Control BuildUpdatesTab()
     {
         return new ScrollViewer
@@ -332,7 +649,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = "tML-Pocket-PC Releases & tModLoader Updates", FontSize = 18, FontWeight = FontWeight.Bold, Foreground = _p.Ink },
-                    new TextBlock { Text = "Installed launcher: v0.7.1 (Mobile-to-PC UI + Native Rust perf-core + Stores Daemon)", FontSize = 13, Foreground = _p.Muted },
+                    new TextBlock { Text = "Installed launcher: v0.7.2 (Code-faithful UI, Steam native fix, TMLP1: Mod Packs, Game Instances)", FontSize = 13, Foreground = _p.Muted },
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -350,7 +667,7 @@ public sealed partial class MainWindow
     }
 
     // ==================================================================
-    // GAMES PAGE (Matches mobile screenshot 62443.jpg)
+    // GAMES PAGE (ui_library.rs build_games)
     // ==================================================================
     private Control BuildGamesPage()
     {
@@ -445,12 +762,7 @@ public sealed partial class MainWindow
                         new TextBlock { Text = "GOG", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = _p.Ink, VerticalAlignment = VerticalAlignment.Center }
                     }
                 },
-                new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children = { BadgePill("DRM-Free") }
-                },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { BadgePill("DRM-Free") } },
                 ColorActionButton("Sign in to GOG", LauncherIcons.User, _p.GogTint, () =>
                 {
                     _gogLoginOpen = !_gogLoginOpen;
@@ -481,7 +793,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(gogCard, 1);
         grid.Children.Add(gogCard);
 
-        // Card 3: PC / Local Edition (replaces Android edition card from screenshot)
+        // Card 3: PC Edition
         var localHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         if (_bmpTerraria != null)
             localHeader.Children.Add(new Image { Source = _bmpTerraria, Width = 30, Height = 30 });
@@ -646,7 +958,6 @@ public sealed partial class MainWindow
             _steamStatus = data?["message"]?.GetValue<string>() ?? resp["error"]?.GetValue<string>() ?? "Sign-in started...";
             RebuildShell();
 
-            // Poll status briefly so user sees Steam Guard / ready state
             for (int i = 0; i < 12; i++)
             {
                 await Task.Delay(1200);
@@ -677,10 +988,7 @@ public sealed partial class MainWindow
             var resp = await client.CallAsync("steam.guard", new JsonObject { ["code"] = _steamGuardDraft.Trim() });
             _steamStatus = resp["data"]?["message"]?.GetValue<string>() ?? resp["error"]?.GetValue<string>() ?? "Submitted code.";
         }
-        catch (Exception ex)
-        {
-            _steamStatus = ex.Message;
-        }
+        catch (Exception ex) { _steamStatus = ex.Message; }
         Dispatcher.UIThread.Post(RebuildShell);
     }
 
