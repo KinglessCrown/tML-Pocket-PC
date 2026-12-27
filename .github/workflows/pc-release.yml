@@ -33,9 +33,12 @@ jobs:
 
       - name: Download tModLoader references
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           New-Item -ItemType Directory -Force -Path build/game-references, build/tml-dl | Out-Null
-          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases/latest"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "tML-Pocket-PC-CI" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases/latest" -Headers $headers
           $asset = $rel.assets | Where-Object { $_.name -eq "tModLoader.zip" } | Select-Object -First 1
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile build/tml-dl/tModLoader.zip
           Expand-Archive -Path build/tml-dl/tModLoader.zip -DestinationPath build/tml-dl/extracted -Force
@@ -48,6 +51,7 @@ jobs:
         run: |
           dotnet publish pc/TmlPocketPc.Launcher/TmlPocketPc.Launcher.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64
           dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64
+          dotnet publish managed/MobileLauncher.Stores/MobileLauncher.Stores.csproj -c Release -r win-x64 --self-contained true -o dist/tML-Pocket-PC-win-x64/stores
           Copy-Item android/native/perf-rs/target/x86_64-pc-windows-msvc/release/tml_perf_core.dll dist/tML-Pocket-PC-win-x64/ -Force
           New-Item -ItemType Directory -Force -Path dist/tML-Pocket-PC-win-x64/monomod | Out-Null
           Copy-Item external/monomod/*.dll dist/tML-Pocket-PC-win-x64/monomod/ -Force
@@ -58,7 +62,7 @@ jobs:
       - name: Build Windows Setup Installer (.exe)
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.4.0" }
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.6.0" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
@@ -94,10 +98,12 @@ jobs:
           cargo build --release --manifest-path android/native/perf-rs/crates/perf-core/Cargo.toml --target x86_64-unknown-linux-gnu
 
       - name: Download tModLoader references
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p build/game-references build/tml-dl/extracted
-          URL=$(curl -s https://api.github.com/repos/tModLoader/tModLoader/releases/latest | jq -r '.assets[] | select(.name=="tModLoader.zip") | .browser_download_url')
-          curl -L "$URL" -o build/tml-dl/tModLoader.zip
+          URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "User-Agent: tML-Pocket-PC-CI" https://api.github.com/repos/tModLoader/tModLoader/releases/latest | jq -r '.assets[] | select(.name=="tModLoader.zip") | .browser_download_url')
+          curl -fsSL "$URL" -o build/tml-dl/tModLoader.zip
           unzip -q build/tml-dl/tModLoader.zip -d build/tml-dl/extracted
           cp -f build/tml-dl/extracted/*.dll build/game-references/
           find build/tml-dl/extracted/Libraries -name '*.dll' -exec cp -f {} build/game-references/ \;
@@ -111,7 +117,9 @@ jobs:
           mkdir -p dist/tML-Pocket-PC-linux-x64/monomod
           cp -f external/monomod/*.dll dist/tML-Pocket-PC-linux-x64/monomod/
           cp -f pc/README-PC.md dist/tML-Pocket-PC-linux-x64/README.md
+          cp -f pc/TmlPocketPc.App/Assets/app.png dist/tML-Pocket-PC-linux-x64/app.png
           printf '#!/usr/bin/env bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexec "$DIR/TmlPocketPc.App" "$@"\n' > dist/tML-Pocket-PC-linux-x64/launch.sh
+          printf '[Desktop Entry]\nType=Application\nName=tML-Pocket-PC\nComment=Multicore tModLoader Desktop Launcher\nExec=sh -c "$(dirname %%k)/launch.sh"\nIcon=app.png\nCategories=Game;\nTerminal=false\n' > dist/tML-Pocket-PC-linux-x64/tML-Pocket-PC.desktop
           chmod +x dist/tML-Pocket-PC-linux-x64/launch.sh dist/tML-Pocket-PC-linux-x64/TmlPocketPc dist/tML-Pocket-PC-linux-x64/TmlPocketPc.App
           tar -czf dist/tML-Pocket-PC-linux-x64.tar.gz -C dist tML-Pocket-PC-linux-x64
 

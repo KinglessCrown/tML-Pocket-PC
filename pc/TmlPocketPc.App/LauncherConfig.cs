@@ -9,6 +9,7 @@ public sealed class LauncherConfig
     public string DataRoot { get; set; } = DefaultDataRoot();
     public string ExtraArgs { get; set; } = "";
     public string PerfPreset { get; set; } = "flagship";
+    public string ThemeSkin { get; set; } = "forest";
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
@@ -46,6 +47,8 @@ public sealed class LauncherConfig
 
         if (string.IsNullOrWhiteSpace(cfg.DataRoot))
             cfg.DataRoot = DefaultDataRoot();
+        if (string.IsNullOrWhiteSpace(cfg.ThemeSkin))
+            cfg.ThemeSkin = "forest";
         if (string.IsNullOrWhiteSpace(cfg.TmodLoaderPath))
             cfg.TmodLoaderPath = DetectTmodLoader() ?? "";
         if (string.IsNullOrWhiteSpace(cfg.TerrariaContentPath))
@@ -64,9 +67,9 @@ public sealed class LauncherConfig
     {
         string[] dirs = OperatingSystem.IsWindows()
             ? [
-                @"C:\Program Files (x86)\Steam\steamapps\common	ModLoader",
-                @"D:\SteamLibrary\steamapps\common	ModLoader",
-                @"E:\SteamLibrary\steamapps\common	ModLoader",
+                @"C:\Program Files (x86)\Steam\steamapps\common\tModLoader",
+                @"D:\SteamLibrary\steamapps\common\tModLoader",
+                @"E:\SteamLibrary\steamapps\common\tModLoader",
               ]
             : [
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share", "Steam", "steamapps", "common", "tModLoader"),
@@ -102,6 +105,9 @@ public sealed class LauncherConfig
     }
 }
 
+/// <summary>
+/// Full 34-property mirror of MobileLauncher.Patches.Performance.PerfConfig persisted at userdata/PerfConfig.json.
+/// </summary>
 public sealed class PerfConfigModel
 {
     public bool GcSustainedLowLatency { get; set; } = true;
@@ -120,6 +126,24 @@ public sealed class PerfConfigModel
     public bool LowEndCullMargins { get; set; } = false;
     public bool ThermalAutoStepDown { get; set; } = false;
     public string ThermalStepDownMode { get; set; } = "off";
+    public bool CompactMemory { get; set; } = true;
+    public bool PoolAssetBuffers { get; set; } = true;
+    public bool LazyMusic { get; set; } = true;
+    public bool TrimHookMemory { get; set; } = true;
+    public bool LazyTextures { get; set; } = false;
+    public bool BackgroundXnbPreload { get; set; } = true;
+    public bool InterfaceListPerTick { get; set; } = true;
+    public bool PreframeSections { get; set; } = true;
+    public bool ModPackFixes { get; set; } = true;
+    public bool SpreadWorldUpdate { get; set; } = false;
+    public bool BlurLightInBackground { get; set; } = true;
+    public bool ReplayEntityDraws { get; set; } = false;
+    public bool SplitTicks { get; set; } = false;
+    public bool BlockClientTileSpawns { get; set; } = false;
+    public bool TileStreaming { get; set; } = true;
+    public bool SmoothOtherPlayers { get; set; } = true;
+    public bool WeakPcMode { get; set; } = false;
+    public bool HideOtherPlayersAttacks { get; set; } = false;
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 

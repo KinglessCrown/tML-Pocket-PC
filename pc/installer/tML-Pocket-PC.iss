@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.0"
+  #define MyAppVersion "0.6.0"
 #endif
 
 [Setup]
@@ -13,6 +13,8 @@ DefaultGroupName=tML-Pocket-PC
 PrivilegesRequired=lowest
 OutputDir=..\..\dist
 OutputBaseFilename=tML-Pocket-PC-Setup-win-x64
+SetupIconFile=..\TmlPocketPc.App\Assets\app.ico
+UninstallDisplayIcon={app}\TmlPocketPc.App.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

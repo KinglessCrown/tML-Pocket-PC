@@ -38,9 +38,12 @@ jobs:
 
       - name: Download tModLoader release for compile-time game references
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           New-Item -ItemType Directory -Force -Path build/game-references, build/tml-dl | Out-Null
-          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases/latest"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "tML-Pocket-PC-CI" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases/latest" -Headers $headers
           $asset = $rel.assets | Where-Object { $_.name -eq "tModLoader.zip" } | Select-Object -First 1
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile build/tml-dl/tModLoader.zip
           Expand-Archive -Path build/tml-dl/tModLoader.zip -DestinationPath build/tml-dl/extracted -Force
@@ -58,6 +61,9 @@ jobs:
           dotnet publish pc/TmlPocketPc.App/TmlPocketPc.App.csproj `
             -c Release -r win-x64 --self-contained true `
             -o dist/tML-Pocket-PC-win-x64
+          dotnet publish managed/MobileLauncher.Stores/MobileLauncher.Stores.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -o dist/tML-Pocket-PC-win-x64/stores
 
       - name: Bundle tml_perf_core.dll, MonoMod & launcher script
         shell: pwsh
@@ -75,7 +81,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc /DMyAppVersion=0.4.0 pc/installer/tML-Pocket-PC.iss
+          & $iscc /DMyAppVersion=0.6.0 pc/installer/tML-Pocket-PC.iss
           Test-Path dist/tML-Pocket-PC-Setup-win-x64.exe
 
       - name: Upload Windows Installer EXE
